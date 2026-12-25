@@ -131,6 +131,7 @@ typedef enum { STEAM, PAIR, VPN, STIKDEBUG, HOME } Page;
 @interface Setup : UIViewController
 @property(nonatomic) UIScrollView *scroll;
 @property(nonatomic) UIStackView *content, *bottom;
+@property(nonatomic) NSLayoutConstraint *contentWidth;
 @property(nonatomic) UIView *splash;
 @property(nonatomic) UILabel *doing, *amount;  // what is being done while Steam starts, and how far the download is
 @property(nonatomic) UIProgressView *bar;
@@ -190,12 +191,15 @@ typedef enum { STEAM, PAIR, VPN, STIKDEBUG, HOME } Page;
     UILayoutGuide *safe = self.view.safeAreaLayoutGuide, *in = self.scroll.contentLayoutGuide;
     NSLayoutConstraint *wide = [self.bottom.widthAnchor constraintEqualToAnchor:safe.widthAnchor constant:-40];
     wide.priority = UILayoutPriorityRequired - 1;
+    self.contentWidth = [self.content.widthAnchor constraintEqualToConstant:520];
+    self.contentWidth.active = YES;
     [NSLayoutConstraint activateConstraints:@[
         [self.scroll.topAnchor constraintEqualToAnchor:safe.topAnchor], [self.scroll.bottomAnchor constraintEqualToAnchor:self.bottom.topAnchor constant:-10],
         [self.scroll.leadingAnchor constraintEqualToAnchor:self.view.leadingAnchor], [self.scroll.trailingAnchor constraintEqualToAnchor:self.view.trailingAnchor],
         [self.content.topAnchor constraintEqualToAnchor:in.topAnchor constant:16], [self.content.bottomAnchor constraintEqualToAnchor:in.bottomAnchor constant:-16],
         [in.widthAnchor constraintEqualToAnchor:self.scroll.widthAnchor],
-        [self.content.centerXAnchor constraintEqualToAnchor:in.centerXAnchor], [self.content.widthAnchor constraintEqualToAnchor:self.bottom.widthAnchor],
+        [self.content.centerXAnchor constraintEqualToAnchor:in.centerXAnchor],
+        [self.content.widthAnchor constraintLessThanOrEqualToAnchor:self.scroll.widthAnchor],
         [self.bottom.centerXAnchor constraintEqualToAnchor:safe.centerXAnchor], [self.bottom.bottomAnchor constraintEqualToAnchor:safe.bottomAnchor constant:-8],
         [self.bottom.widthAnchor constraintLessThanOrEqualToConstant:520], wide,
         [splash.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor], [splash.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor]]];
@@ -283,6 +287,21 @@ typedef enum { STEAM, PAIR, VPN, STIKDEBUG, HOME } Page;
     [self add:name space:10];
     [self add:reason space:28];
 }
+- (void)viewDidLayoutSubviews {
+    [super viewDidLayoutSubviews];
+    if (!self.contentWidth) return;
+    CGFloat available = MAX(280, self.view.safeAreaLayoutGuide.layoutFrame.size.width - 48);
+    BOOL dashboard = [self page] == HOME;
+    BOOL regular = self.traitCollection.horizontalSizeClass == UIUserInterfaceSizeClassRegular;
+    self.contentWidth.constant = MIN(available, dashboard && regular ? 1040 : 520);
+}
+- (void)traitCollectionDidChange:(UITraitCollection *)previous {
+    [super traitCollectionDidChange:previous];
+    if (previous.horizontalSizeClass != self.traitCollection.horizontalSizeClass) {
+        self.drawn = nil;
+        [self refresh];
+    }
+}
 - (void)refresh {
     if (!self.isViewLoaded || self.started) return;
     self.splash.hidden = !self.starting;
@@ -353,6 +372,9 @@ typedef enum { STEAM, PAIR, VPN, STIKDEBUG, HOME } Page;
     s.layoutMarginsRelativeArrangement = YES; s.directionalLayoutMargins = NSDirectionalEdgeInsetsMake(12, 16, 0, 16);
     return s;
 }
+- (UIView *)homeSection:(NSString *)title rows:(NSArray<UIView *> *)rows {
+    return stack(UILayoutConstraintAxisVertical, 8, @[[self title:title], card(rows)]);
+}
 - (void)drawHome {
     bool own = [self own], off = own && self.vpn == 0;
     NSString *version = NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"];
@@ -361,54 +383,74 @@ typedef enum { STEAM, PAIR, VPN, STIKDEBUG, HOME } Page;
 
     UIView *state = !own ? row(symbol(@"lock.open", 20, BLUE), @"StikDebug unlocks the app", @"Its VPN has to be on", nil)
         : off ? row(symbol(@"exclamationmark.circle.fill", 20, AMBER), @"The VPN is off", @"Turn it on in Clash Mi, with the DroidDeck profile.", nil)
-        : self.vpn == 1 ? row(symbol(@"checkmark.circle.fill", 20, GOOD), @"Ready", @"The VPN is on", nil)
-        : row(symbol(@"circle.dotted", 20, SOFT), @"Looking for the VPN", nil, nil);
-    [self add:card(@[state]) space:12];
+        : self.vpn == 1 ? row(symbol(@"checkmark.circle.fill", 20, GOOD), @"Ready to play", @"The iOS runtime and Steam library are ready.", nil)
+        : row(symbol(@"circle.dotted", 20, SOFT), @"Checking readiness", @"DroidDeck is checking the unlock connection.", nil);
+    [self add:card(@[state]) space:16];
 
-    [self add:[self title:@"Start"] space:8];
-    NSMutableArray *start = [NSMutableArray arrayWithObject:row(nil, @"Start Steam when the app opens", @"To undo it in Steam, hold the controller button at the top", toggle(@"startAtOnce"))];
+    NSMutableArray<UIView *> *start = [NSMutableArray arrayWithObject:row(symbol(@"play.rectangle.fill", 20, BLUE), @"Start Steam", @"Open your library and launch games on this device.", nil)];
+    [start addObject:row(nil, @"Start when the app opens", @"Skip this screen next time", toggle(@"startAtOnce"))];
     if (unlock_possible()) {
         UIAction *(^way)(NSString *, bool) = ^(NSString *name, bool yes) {
             UIAction *a = [UIAction actionWithTitle:name image:nil identifier:nil handler:^(UIAction *x) { [self useOwn:yes]; }];
             a.state = yes == own ? UIMenuElementStateOn : UIMenuElementStateOff;
             return a;
         };
-        [start addObject:row(nil, @"Unlocked by", nil, menu(@[way(@"DroidDeck", true), way(@"StikDebug", false)]))];
+        [start addObject:row(nil, @"Unlock method", nil, menu(@[way(@"DroidDeck", true), way(@"StikDebug", false)]))];
     }
-    [self add:card(start) space:12];
 
-    [self add:[self title:@"Windows games that are not from Steam"] space:8];
-    NSMutableArray *games = [NSMutableArray new];
+    NSMutableArray<UIView *> *library = [NSMutableArray new];
+    [library addObject:row(symbol(@"books.vertical.fill", 20, BLUE), @"Steam library", @"Windows games run locally through the iOS-compatible Proton runtime.", nil)];
     for (NSString *name in own_games()) {
-        UIButton *off = [self link:@"Remove" does:^{}];
-        UIButtonConfiguration *look = off.configuration; look.contentInsets = NSDirectionalEdgeInsetsZero; off.configuration = look;
+        UIButton *remove = [self link:@"Remove" does:^{}];
+        UIButtonConfiguration *look = remove.configuration; look.contentInsets = NSDirectionalEdgeInsetsZero; remove.configuration = look;
         UIAction *sure = [UIAction actionWithTitle:@"Delete the game and its files" image:nil identifier:nil handler:^(UIAction *a) { own_game_remove(name); [self refresh]; }];
         sure.attributes = UIMenuElementAttributesDestructive;
-        off.menu = [UIMenu menuWithChildren:@[sure]]; off.showsMenuAsPrimaryAction = YES;
-        [games addObject:row(nil, name, nil, off)];
+        remove.menu = [UIMenu menuWithChildren:@[sure]]; remove.showsMenuAsPrimaryAction = YES;
+        [library addObject:row(nil, name, @"Added Windows game", remove)];
     }
-    UIButton *more = [self link:@"Choose" does:^{ own_game_add(self, ^(NSString *what, bool busy) { self.copied = what; self.copying = busy; [self refresh]; }); }];
-    UIButtonConfiguration *look = more.configuration; look.contentInsets = NSDirectionalEdgeInsetsZero; more.configuration = look;
+    UIButton *more = [self link:self.copying ? @"Adding…" : @"Choose" does:^{ own_game_add(self, ^(NSString *what, bool busy) { self.copied = what; self.copying = busy; [self refresh]; }); }];
+    UIButtonConfiguration *moreLook = more.configuration; moreLook.contentInsets = NSDirectionalEdgeInsetsZero; more.configuration = moreLook;
     more.enabled = !self.copying;
-    [games addObject:row(nil, @"Add a game", self.copied ?: @"Its folder, from the Files app", more)];
-    [self add:card(games) space:12];
+    [library addObject:row(nil, @"Add a non-Steam game", self.copied ?: @"Choose its folder in Files", more)];
 
-    [self add:[self title:@"On-screen controls"] space:8];
-    [self add:card(@[row(nil, @"Size", nil, pick(@"controlsSize", @[@"Small", @"Medium", @"Large"], @[@.85, @1, @1.15])),
-                     row(nil, @"Visibility", nil, pick(@"controlsAlpha", @[@"Faint", @"Medium", @"Strong"], @[@.35, @.6, @.9])),
-                     row(nil, @"Right trackpad instead of stick", nil, toggle(@"controlsTrackpad")), row(nil, @"Back buttons", nil, toggle(@"controlsBack")),
-                     row(nil, @"Vibrate when touched", nil, toggle(@"controlsTap")), row(nil, @"Rumble", nil, toggle(@"controlsRumble"))]) space:12];
-
-    [self add:[self title:@"Help"] space:8];
+    NSArray<UIView *> *input = @[
+        row(nil, @"Control size", nil, pick(@"controlsSize", @[@"Small", @"Medium", @"Large"], @[@.85, @1, @1.15])),
+        row(nil, @"Control visibility", nil, pick(@"controlsAlpha", @[@"Faint", @"Medium", @"Strong"], @[@.35, @.6, @.9])),
+        row(nil, @"Right trackpad instead of stick", nil, toggle(@"controlsTrackpad")),
+        row(nil, @"Back buttons", nil, toggle(@"controlsBack")),
+        row(nil, @"Vibrate when touched", nil, toggle(@"controlsTap")),
+        row(nil, @"Controller rumble", nil, toggle(@"controlsRumble")),
+    ];
     UIButton *share = [self link:@"Share" does:^{ [self shareLog]; }];
-    UIButton *anew = [self link:@"Reset" does:^{}];
-    for (UIButton *b in @[share, anew]) { UIButtonConfiguration *look = b.configuration; look.contentInsets = NSDirectionalEdgeInsetsZero; b.configuration = look; }
+    UIButton *reset = [self link:@"Reset" does:^{}];
+    for (UIButton *b in @[share, reset]) { UIButtonConfiguration *look = b.configuration; look.contentInsets = NSDirectionalEdgeInsetsZero; b.configuration = look; }
     UIAction *unlocking = [UIAction actionWithTitle:@"Unlocking" image:nil identifier:nil handler:^(UIAction *a) { [self reset:false]; }];
     UIAction *all = [UIAction actionWithTitle:@"Unlocking, and download Steam again" image:nil identifier:nil handler:^(UIAction *a) { [self reset:true]; }];
     all.attributes = unlocking.attributes = UIMenuElementAttributesDestructive;
-    anew.menu = [UIMenu menuWithTitle:@"Your login, games and saves stay." children:@[unlocking, all]];
-    anew.showsMenuAsPrimaryAction = YES;
-    [self add:card(@[row(nil, @"Log of the last start", @"Without your login name", share), row(nil, @"Set up again", nil, anew)]) space:12];
+    reset.menu = [UIMenu menuWithTitle:@"Your login, games and saves stay." children:@[unlocking, all]];
+    reset.showsMenuAsPrimaryAction = YES;
+    NSArray<UIView *> *help = @[
+        row(symbol(@"questionmark.circle", 20, SOFT), @"Help and diagnostics", @"Share the log of the last start", share),
+        row(nil, @"Set up again", @"Reset unlock or download Steam again", reset),
+    ];
+
+    UIView *librarySection = [self homeSection:@"Library" rows:library];
+    UIView *startSection = [self homeSection:@"Play" rows:start];
+    UIView *inputSection = [self homeSection:@"Input" rows:input];
+    UIView *helpSection = [self homeSection:@"Help & support" rows:help];
+    if (self.traitCollection.horizontalSizeClass == UIUserInterfaceSizeClassRegular) {
+        UIStackView *left = stack(UILayoutConstraintAxisVertical, 16, @[startSection, librarySection]);
+        UIStackView *right = stack(UILayoutConstraintAxisVertical, 16, @[inputSection, helpSection]);
+        UIStackView *columns = stack(UILayoutConstraintAxisHorizontal, 18, @[left, right]);
+        columns.alignment = UIStackViewAlignmentTop;
+        columns.distribution = UIStackViewDistributionFillEqually;
+        [self add:columns space:12];
+    } else {
+        [self add:startSection space:12];
+        [self add:librarySection space:12];
+        [self add:inputSection space:12];
+        [self add:helpSection space:12];
+    }
 
     if (self.broken) return;
     [self.bottom addArrangedSubview:[self button:off ? @"Turn on the VPN" : @"Start Steam" does:^{
