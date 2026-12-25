@@ -22,7 +22,7 @@ use tokio::{
     time::timeout,
 };
 
-const NAME: &str = "DroidDeck";
+const NAME: &str = "AirDeck";
 const PAGE: u64 = 0x4000;
 const BURST: usize = 256; // requests sent before their answers are read
 const FIRST: u16 = 49152;

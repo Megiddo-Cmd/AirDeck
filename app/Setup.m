@@ -15,8 +15,8 @@ extern NSString *shell_device(void);
 
 #define SAVED NSUserDefaults.standardUserDefaults
 static NSString *const STIKDEBUG_PAGE = @"https://github.com/StikDebug/StikDebug", *const VPN_PAGE = @"https://apps.apple.com/app/clash-mi/id6744321968";
-static NSString *const VPN_PROFILE = @"clashmi://install-config?url=https%3A%2F%2Fraw.githubusercontent.com%2FDroid-Deck%2FDroidDeck-iOS%2Fmain%2Fapp%2Floopback.yaml&name=DroidDeck.yaml";
-static NSString *const NOT_PAIRED = @"The iPhone does not know DroidDeck any more. Pair it again.";
+static NSString *const VPN_PROFILE = @"clashmi://install-config?url=https%3A%2F%2Fraw.githubusercontent.com%2FMegiddo-Cmd%2FAirDeck%2Fmain%2Fapp%2Floopback.yaml&name=AirDeck.yaml";
+static NSString *const NOT_PAIRED = @"The iPhone does not know AirDeck any more. Pair it again.";
 static void open_page(NSString *url) { [UIApplication.sharedApplication openURL:[NSURL URLWithString:url] options:@{} completionHandler:nil]; }
 static bool can_open(NSString *url) { return [UIApplication.sharedApplication canOpenURL:[NSURL URLWithString:url]]; }
 
@@ -32,8 +32,8 @@ static bool can_open(NSString *url) { return [UIApplication.sharedApplication ca
 // What the screens are made of
 
 static UIColor *rgb(int c) { return [UIColor colorWithRed:(c >> 16) / 255. green:(c >> 8 & 255) / 255. blue:(c & 255) / 255. alpha:1]; }
-#define BACK rgb(0x0E141B)
-#define CARD rgb(0x1B232D)
+#define BACK rgb(0x0A0B0D)
+#define CARD rgb(0x121417)
 #define BLUE rgb(0x1A9FFF)
 #define GOOD rgb(0x4CD37F)
 #define AMBER rgb(0xFFB84D)
@@ -140,13 +140,18 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
 @property(nonatomic) UILabel *doing, *amount;  // what is being done while Steam starts, and how far the download is
 @property(nonatomic) UIProgressView *bar;
 @property(nonatomic) NSString *problem, *drawn, *copied, *selectedTab;
+@property(nonatomic) UIStackView *drawing;
 @property(nonatomic) NSTimer *watch;
 @property(nonatomic) int vpn;  // 1 on, 0 off, -1 not known yet
 @property(nonatomic) bool busy, copying, started, starting, asking, broken, looking;
 @end
 @implementation Setup
-// Upright, as the apps it leads to are, and lying down like Steam while Steam starts
-- (UIInterfaceOrientationMask)supportedInterfaceOrientations { return self.starting ? UIInterfaceOrientationMaskLandscape : UIInterfaceOrientationMaskPortrait; }
+// Setup stays upright; the dashboard can rotate, and Steam stays landscape.
+- (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+    if (self.starting) return UIInterfaceOrientationMaskLandscape;
+    if ([self page] == HOME) return UIInterfaceOrientationMaskAllButUpsideDown;
+    return UIInterfaceOrientationMaskPortrait;
+}
 - (BOOL)prefersStatusBarHidden { return YES; }
 - (BOOL)prefersHomeIndicatorAutoHidden { return self.starting; }
 
@@ -265,8 +270,9 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
     return b;
 }
 - (void)add:(UIView *)v space:(CGFloat)space {
-    [self.content addArrangedSubview:v];
-    [self.content setCustomSpacing:space afterView:v];
+    UIStackView *target = self.drawing ?: self.content;
+    [target addArrangedSubview:v];
+    [target setCustomSpacing:space afterView:v];
 }
 // The head of a page: how far the player is, a picture, what is to be done and why
 - (void)head:(int)number picture:(NSString *)picture title:(NSString *)title why:(NSString *)why {
@@ -295,10 +301,18 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
 - (void)viewDidLayoutSubviews {
     [super viewDidLayoutSubviews];
     if (!self.contentWidth) return;
-    CGFloat available = MAX(280, self.view.safeAreaLayoutGuide.layoutFrame.size.width - 48);
+    CGFloat available = MAX(0, self.view.safeAreaLayoutGuide.layoutFrame.size.width - 48);
     BOOL dashboard = [self page] == HOME;
     BOOL regular = self.traitCollection.horizontalSizeClass == UIUserInterfaceSizeClassRegular;
-    self.contentWidth.constant = MIN(available, dashboard && regular ? 1040 : 520);
+    BOOL landscape = self.view.bounds.size.width > self.view.bounds.size.height;
+    self.contentWidth.constant = MIN(available, dashboard && (regular || landscape) ? 1040 : 520);
+}
+- (void)viewWillTransitionToSize:(CGSize)size withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator {
+    [super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];
+    [coordinator animateAlongsideTransition:nil completion:^(id<UIViewControllerTransitionCoordinatorContext> context) {
+        self.drawn = nil;
+        [self refresh];
+    }];
 }
 - (void)traitCollectionDidChange:(UITraitCollection *)previous {
     [super traitCollectionDidChange:previous];
@@ -312,6 +326,7 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
     self.splash.hidden = !self.starting;
     self.scroll.hidden = self.bottom.hidden = self.starting;
     Page page = [self page];
+    [self setNeedsUpdateOfSupportedInterfaceOrientations];
     bool vpnApp = can_open(@"clashmi://"), profile = [SAVED boolForKey:@"vpnProfile"];
     // Drawn anew only when something is different, so that an open menu stays
     NSString *now = [NSString stringWithFormat:@"%d %d %d %d %d %d %d %d %d %d %@ %@ %@ %@", page, self.busy, vpnApp, profile, self.vpn, [self own], [self stikdebug], unlock_paired(), self.broken, self.copying, self.problem, self.copied, self.selectedTab, own_games()];
@@ -332,7 +347,7 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
 - (void)drawSteam {
     bool update = valve_here();
     [self head:0 picture:@"arrow.down.to.line" title:update ? @"One moment" : @"Get Steam"
-           why:update ? @"This version of DroidDeck brings a new part for Windows games." : @"Your Steam library, on your iPhone. Everything runs here: nothing is streamed."];
+           why:update ? @"This version of AirDeck brings a new part for Windows games." : @"Your Steam library, on your iPhone. Everything runs here: nothing is streamed."];
     if (self.busy) {
         self.bar = [UIProgressView new]; self.bar.progressTintColor = BLUE; self.bar.trackTintColor = [UIColor colorWithWhite:1 alpha:.12];
         self.amount = text(@"Starting the download", 14, UIFontWeightRegular, SOFT);
@@ -346,18 +361,18 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
     [self.bottom addArrangedSubview:[self button:update ? @"Try again" : @"Download Steam" does:^{ [self download]; }]];
 }
 - (void)drawPair {
-    [self head:1 picture:@"link" title:@"Pair with this iPhone" why:@"iOS lets Steam run only if DroidDeck may unlock itself. You do this once."];
+    [self head:1 picture:@"link" title:@"Pair with this iPhone" why:@"iOS lets Steam run only if AirDeck may unlock itself. You do this once."];
     [self add:card(@[step(1, @"Open Settings with the button below", @"Allow the local network if iOS asks", false),
                      step(2, @"Go to Privacy & Security, then Developer Mode", nil, false),
-                     step(3, @"Tap Pair with DroidDeck", @"Then come back here", false)]) space:12];
+                     step(3, @"Tap Pair with AirDeck", @"Then come back here", false)]) space:12];
     [self.bottom addArrangedSubview:[self button:@"Open Settings" does:^{ [self pair]; }]];
     [self.bottom addArrangedSubview:[self link:@"Use StikDebug instead" does:^{ [self useOwn:false]; }]];
 }
 - (void)drawVPN:(bool)app profile:(bool)profile {
     [self head:2 picture:@"arrow.trianglehead.2.clockwise.rotate.90" title:@"Turn on the VPN" why:@"iOS takes the unlock only from outside the iPhone. A free VPN app leads there and straight back. The rest of your traffic goes its usual way."];
     [self add:card(@[step(1, @"Install Clash Mi", @"Free, from the App Store", app),
-                     step(2, @"Add the DroidDeck profile", @"In Clash Mi, tap ✓ at the top right to save it", app && profile),
-                     step(3, @"Select DroidDeck.yaml and connect", @"Allow the VPN, then come back here", false)]) space:12];
+                     step(2, @"Add the AirDeck profile", @"In Clash Mi, tap ✓ at the top right to save it", app && profile),
+                     step(3, @"Select AirDeck.yaml and connect", @"Allow the VPN, then come back here", false)]) space:12];
     [self.bottom addArrangedSubview:[self button:!app ? @"Get Clash Mi" : !profile ? @"Add the profile" : @"Open Clash Mi" does:^{
         if (!app) open_page(VPN_PAGE);
         else if (!profile) [self addProfile];
@@ -367,7 +382,7 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
                                                    : [self link:@"Use StikDebug instead" does:^{ [self useOwn:false]; }]];
 }
 - (void)drawStikDebug {
-    [self head:1 picture:@"lock.open" title:@"Install StikDebug" why:@"iOS lets Steam run only if something unlocks DroidDeck. StikDebug, a free app, does it at every start."];
+    [self head:1 picture:@"lock.open" title:@"Install StikDebug" why:@"iOS lets Steam run only if something unlocks AirDeck. StikDebug, a free app, does it at every start."];
     [self add:card(@[step(1, @"Install StikDebug", @"Its page explains how", false), step(2, @"Set it up, with its VPN", nil, false), step(3, @"Come back here", nil, false)]) space:12];
     [self.bottom addArrangedSubview:[self button:@"Get StikDebug" does:^{ open_page(STIKDEBUG_PAGE); }]];
     if (unlock_possible()) [self.bottom addArrangedSubview:[self link:@"Set up without StikDebug" does:^{ [self useOwn:true]; }]];
@@ -397,20 +412,27 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
         @"npu": @[@"NPU", @"cpu"], @"companions": @[@"Companions", @"rectangle.on.rectangle"], @"nexus": @[@"Nexus", @"person.3"],
         @"android-apps": @[@"Android apps", @"apps.iphone"], @"agent": @[@"Agent", @"bubble.left.and.bubble.right"],
     };
+    BOOL landscape = self.view.bounds.size.width >= 650 && self.view.bounds.size.width > self.view.bounds.size.height;
     UIScrollView *scroll = [UIScrollView new];
     scroll.showsHorizontalScrollIndicator = NO;
-    scroll.alwaysBounceHorizontal = YES;
-    UIStackView *items = stack(UILayoutConstraintAxisHorizontal, 8, @[]);
+    scroll.showsVerticalScrollIndicator = landscape;
+    scroll.alwaysBounceHorizontal = !landscape;
+    scroll.alwaysBounceVertical = landscape;
+    UIStackView *items = stack(landscape ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal, 8, @[]);
     items.translatesAutoresizingMaskIntoConstraints = NO;
     [scroll addSubview:items];
-    [NSLayoutConstraint activateConstraints:@[
+    NSMutableArray<NSLayoutConstraint *> *constraints = [NSMutableArray arrayWithArray:@[
         [items.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor],
         [items.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor],
         [items.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor],
         [items.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor],
-        [items.heightAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.heightAnchor],
-        [items.widthAnchor constraintGreaterThanOrEqualToAnchor:scroll.frameLayoutGuide.widthAnchor],
     ]];
+    if (landscape) [constraints addObject:[items.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor]];
+    else {
+        [constraints addObject:[items.heightAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.heightAnchor]];
+        [constraints addObject:[items.widthAnchor constraintGreaterThanOrEqualToAnchor:scroll.frameLayoutGuide.widthAnchor]];
+    }
+    [NSLayoutConstraint activateConstraints:constraints];
     for (NSString *key in FRONTEND_TABS) {
         NSArray<NSString *> *definition = tabs[key];
         BOOL active = [self.selectedTab isEqualToString:key];
@@ -419,7 +441,7 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
         look.image = [UIImage systemImageNamed:definition[1]];
         look.imagePadding = 6;
         look.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
-        look.contentInsets = NSDirectionalEdgeInsetsMake(8, 12, 8, 12);
+        look.contentInsets = NSDirectionalEdgeInsetsMake(landscape ? 7 : 8, 12, landscape ? 7 : 8, 12);
         look.baseBackgroundColor = active ? BLUE : CARD;
         look.baseForegroundColor = active ? UIColor.whiteColor : SOFT;
         UIButton *button = [UIButton buttonWithConfiguration:look primaryAction:nil];
@@ -429,7 +451,7 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
         [items addArrangedSubview:button];
     }
     scroll.translatesAutoresizingMaskIntoConstraints = NO;
-    [scroll.heightAnchor constraintEqualToConstant:46].active = YES;
+    [scroll.heightAnchor constraintEqualToConstant:landscape ? 220 : 46].active = YES;
     return scroll;
 }
 - (void)drawSelectedTab {
@@ -456,7 +478,7 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
     if ([tab isEqualToString:@"setup"] || [tab isEqualToString:@"input"]) {
         NSMutableArray<UIView *> *rows = [NSMutableArray arrayWithArray:@[
             row(nil, @"Start Steam when the app opens", @"Launch directly into your library", toggle(@"startAtOnce")),
-            row(nil, @"Unlock method", @"DroidDeck or StikDebug", menu(@[[UIAction actionWithTitle:@"DroidDeck" image:nil identifier:nil handler:^(UIAction *a) { [self useOwn:true]; }], [UIAction actionWithTitle:@"StikDebug" image:nil identifier:nil handler:^(UIAction *a) { [self useOwn:false]; }]])),
+            row(nil, @"Unlock method", @"AirDeck or StikDebug", menu(@[[UIAction actionWithTitle:@"AirDeck" image:nil identifier:nil handler:^(UIAction *a) { [self useOwn:true]; }], [UIAction actionWithTitle:@"StikDebug" image:nil identifier:nil handler:^(UIAction *a) { [self useOwn:false]; }]])),
             row(nil, @"Control size", nil, pick(@"controlsSize", @[@"Small", @"Medium", @"Large"], @[@.85, @1, @1.15])),
             row(nil, @"Control visibility", nil, pick(@"controlsAlpha", @[@"Faint", @"Medium", @"Strong"], @[@.35, @.6, @.9])),
             row(nil, @"Right trackpad instead of stick", nil, toggle(@"controlsTrackpad")),
@@ -495,7 +517,7 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
     }
     NSDictionary<NSString *, NSArray<NSString *> *> *info = @{
         @"steam": @[@"Steam", @"Continue to Valve's Steam library, Store, Downloads, soundtrack player, community and cloud saves."],
-        @"desktop": @[@"Desktop compatibility", @"DroidDeck keeps its iOS-native launch, Proton/Wine and desktop compatibility layers. Android desktop-session controls and Android window-management APIs are not part of this iOS build."],
+        @"desktop": @[@"Desktop compatibility", @"AirDeck keeps its iOS-native launch, Proton/Wine and desktop compatibility layers. Android desktop-session controls and Android window-management APIs are not part of this iOS build."],
         @"frozen": @[@"Frozen apps", @"Android process freezing relies on Android system services. iOS suspends apps under its own lifecycle rules, so this feature cannot be reproduced as an iOS app control."],
         @"stores": @[@"Stores", @"The Steam Store is available inside Valve's client. Android third-party store connectors require Android-specific install and permission services."],
         @"recomps": @[@"Recommendations", @"Steam recommendations and discovery are available in the Steam client. Android device-specific recommendation sources are not available in this iOS build."],
@@ -518,17 +540,33 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
 - (void)drawHome {
     bool own = [self own], off = own && self.vpn == 0;
     NSString *version = NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"];
-    [self add:stack(UILayoutConstraintAxisHorizontal, 14, @[logo(52), stack(UILayoutConstraintAxisVertical, 1, @[text(@"DroidDeck", 26, UIFontWeightBold, UIColor.whiteColor),
-        text([@"Version " stringByAppendingString:version], 13, UIFontWeightRegular, SOFT)])]) space:20];
+    UIView *brand = stack(UILayoutConstraintAxisHorizontal, 14, @[logo(52), stack(UILayoutConstraintAxisVertical, 1, @[text(@"AirDeck", 26, UIFontWeightBold, UIColor.whiteColor),
+        text([@"Version " stringByAppendingString:version], 13, UIFontWeightRegular, SOFT)])]);
 
     UIView *state = !own ? row(symbol(@"lock.open", 20, BLUE), @"StikDebug unlocks the app", @"Its VPN has to be on", nil)
-        : off ? row(symbol(@"exclamationmark.circle.fill", 20, AMBER), @"The VPN is off", @"Turn it on in Clash Mi, with the DroidDeck profile.", nil)
+        : off ? row(symbol(@"exclamationmark.circle.fill", 20, AMBER), @"The VPN is off", @"Turn it on in Clash Mi, with the AirDeck profile.", nil)
         : self.vpn == 1 ? row(symbol(@"checkmark.circle.fill", 20, GOOD), @"Ready to play", @"The iOS runtime and Steam library are ready.", nil)
-        : row(symbol(@"circle.dotted", 20, SOFT), @"Checking readiness", @"DroidDeck is checking the unlock connection.", nil);
-    [self add:card(@[state]) space:16];
+        : row(symbol(@"circle.dotted", 20, SOFT), @"Checking readiness", @"AirDeck is checking the unlock connection.", nil);
+    UIView *status = card(@[state]);
+    UIView *navigation = [self tabNavigation];
 
-    [self add:[self tabNavigation] space:12];
-    [self drawSelectedTab];
+    BOOL landscape = self.view.bounds.size.width >= 650 && self.view.bounds.size.width > self.view.bounds.size.height;
+    if (landscape) {
+        UIStackView *left = stack(UILayoutConstraintAxisVertical, 16, @[brand, status, navigation]);
+        UIStackView *right = stack(UILayoutConstraintAxisVertical, 12, @[]);
+        UIStackView *columns = stack(UILayoutConstraintAxisHorizontal, 24, @[left, right]);
+        columns.alignment = UIStackViewAlignmentTop;
+        [left.widthAnchor constraintEqualToAnchor:columns.widthAnchor multiplier:.34].active = YES;
+        [self add:columns space:12];
+        self.drawing = right;
+        [self drawSelectedTab];
+        self.drawing = nil;
+    } else {
+        [self add:brand space:20];
+        [self add:status space:16];
+        [self add:navigation space:12];
+        [self drawSelectedTab];
+    }
     if (self.broken) return;
     [self.bottom addArrangedSubview:[self button:off ? @"Turn on the VPN" : @"Start Steam" does:^{
         if (off) open_page(@"clashmi://connect");
@@ -610,7 +648,7 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
     NSData *script = [NSData dataWithContentsOfFile:[NSBundle.mainBundle pathForResource:@"unlock" ofType:@"js"]];
     NSString *code = [[[script base64EncodedStringWithOptions:0] stringByReplacingOccurrencesOfString:@"+" withString:@"-"] stringByReplacingOccurrencesOfString:@"/" withString:@"_"];
     code = [code stringByTrimmingCharactersInSet:[NSCharacterSet characterSetWithCharactersInString:@"="]];
-    NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"stikdebug://enable-jit?bundle-id=%@&pid=%d&script-name=DroidDeck&script-data=%@", NSBundle.mainBundle.bundleIdentifier, getpid(), code]];
+    NSURL *url = [NSURL URLWithString:[NSString stringWithFormat:@"stikdebug://enable-jit?bundle-id=%@&pid=%d&script-name=AirDeck&script-data=%@", NSBundle.mainBundle.bundleIdentifier, getpid(), code]];
     self.doing.text = @"Waiting for StikDebug";
     [UIApplication.sharedApplication openURL:url options:@{} completionHandler:^(BOOL opened) {
         if (!opened) [self stop:@"StikDebug did not open."];
@@ -648,7 +686,7 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
     shell_leave_debugger();
     self.started = false;
     self.broken = shell_unlocked();
-    [self stop:[NSString stringWithFormat:@"%@%@\n\nDroidDeck %@ on %@\n%@", problem, self.broken ? @" Close the app and open it again." : @"",
+    [self stop:[NSString stringWithFormat:@"%@%@\n\nAirDeck %@ on %@\n%@", problem, self.broken ? @" Close the app and open it again." : @"",
                 NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"], shell_device(), detail]];
     if (!self.broken) [self wait];
 }

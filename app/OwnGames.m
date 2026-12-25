@@ -85,7 +85,7 @@ static OwnGames *asking;
         [[NSURL fileURLWithPath:games()] setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
         [[NSFileCoordinator new] coordinateReadingItemAtURL:from options:0 error:&late byAccessor:^(NSURL *url) {
             NSArray *in = programs(url.path);
-            if (!in.count) { bad = [NSError errorWithDomain:@"DroidDeck" code:1 userInfo:@{NSLocalizedDescriptionKey: @"There is no Windows program in that folder"}]; return; }
+            if (!in.count) { bad = [NSError errorWithDomain:@"AirDeck" code:1 userInfo:@{NSLocalizedDescriptionKey: @"There is no Windows program in that folder"}]; return; }
             NSError *e = nil;
             if (![FILES copyItemAtPath:url.path toPath:part error:&e] || ![FILES moveItemAtPath:part toPath:to error:&e]) bad = e;
         }];

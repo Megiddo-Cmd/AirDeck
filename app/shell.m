@@ -92,8 +92,8 @@ EX void *shell_code_up_to(void *at, size_t n, size_t *most, bool fixed, void **w
 EX void *shell_code(void *at, size_t n, bool fixed, void **writable) { return shell_code_up_to(at, n, NULL, fixed, writable); }
 EX void shell_leave_debugger(void) { if (has_debugger()) ask(NULL, 0, NULL, LEAVE); }
 
-static NSString *const NOT_FOUND = @"DroidDeck can't load Steam on this iOS version yet.", *const NOT_CHANGED = @"The app was not unlocked. StikDebug is the only app known to do that so far. "
-    "Press Try again. If StikDebug has a script chosen for DroidDeck, remove it: the app brings its own.";
+static NSString *const NOT_FOUND = @"AirDeck can't load Steam on this iOS version yet.", *const NOT_CHANGED = @"The app was not unlocked. StikDebug is the only app known to do that so far. "
+    "Press Try again. If StikDebug has a script chosen for AirDeck, remove it: the app brings its own.";
 
 // Files that dyld gets from memory
 
@@ -237,7 +237,7 @@ void shell_notes(void) {
     uint32_t flags = 0;
     csops(getpid(), 0, &flags, sizeof flags);
     NSDictionary *app = NSBundle.mainBundle.infoDictionary;
-    note("DroidDeck %s on %s, code flags %x", [app[@"CFBundleShortVersionString"] UTF8String], shell_device().UTF8String, flags);
+    note("AirDeck %s on %s, code flags %x", [app[@"CFBundleShortVersionString"] UTF8String], shell_device().UTF8String, flags);
 }
 EX bool shell_unlocked(void) { return has_debugger(); }
 // With the debugger attached: starts Steam in the window. Returns what is wrong, or nil.

@@ -424,7 +424,7 @@ static void tell(NSString *title, NSString *message, NSString *button, void (^ac
 }
 // Rare: the last game left something behind that only a new start of the app clears.
 static void ask_to_close(void) {
-    tell(@"The game can't start", @"The last game didn't close completely. Close DroidDeck and open it again, then you can play.", @"Close DroidDeck", ^{ _exit(0); });
+    tell(@"The game can't start", @"The last game didn't close completely. Close AirDeck and open it again, then you can play.", @"Close AirDeck", ^{ _exit(0); });
 }
 // The logs of the last game, without the number and the login name of the Steam account. Steam gives a game the name in its settings, which Wine's log lists.
 static void share_logs(void) {
@@ -436,7 +436,7 @@ static void share_logs(void) {
         NSString *s = d ? [[NSString alloc] initWithData:d encoding:NSISOLatin1StringEncoding] : nil;
         s = [s stringByReplacingOccurrencesOfString:@"7656[0-9]{13}|(?<=userdata/)[0-9]+" withString:@"(account)" options:NSRegularExpressionSearch range:NSMakeRange(0, s.length)];
         if (name.length) s = [s stringByReplacingOccurrencesOfString:name withString:@"(name)" options:NSCaseInsensitiveSearch range:NSMakeRange(0, s.length)];
-        NSURL *to = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:[@"DroidDeck-" stringByAppendingString:n]]];
+        NSURL *to = [NSURL fileURLWithPath:[NSTemporaryDirectory() stringByAppendingPathComponent:[@"AirDeck-" stringByAppendingString:n]]];
         if ([[s dataUsingEncoding:NSISOLatin1StringEncoding] writeToURL:to atomically:YES]) [files addObject:to];
     }
     UIActivityViewController *a = [[UIActivityViewController alloc] initWithActivityItems:files applicationActivities:nil];
@@ -465,7 +465,7 @@ static bool has_room(void) {
               os_proc_available_memory() >> 20, i.max_address, right);
     if (i.max_address >= 0x7400000000) return true;
     if (right) tell(@"Games can't run on this device", @"iOS gives apps fewer addresses here than Windows games need. Steam works, games don't.", nil, nil);
-    else tell(@"Games can't run in this install", @"DroidDeck was installed without Apple's \u201cIncreased Memory Limit\u201d right. Steam works without it, games don't.\n\n"
+    else tell(@"Games can't run in this install", @"AirDeck was installed without Apple's \u201cIncreased Memory Limit\u201d right. Steam works without it, games don't.\n\n"
               "Install the app again with a tool that gives it this right, such as iloader.", nil, nil);
     return false;
 }
@@ -475,7 +475,7 @@ extern uint64_t game_pictures(void);
 static void ended_early(int code) {
     if (evaluator || asked_to_stop || game_pictures() != pictures_before) return;
     probe_log("game: ended with %d before it drew anything", code);
-    tell(@"The game ended before it showed anything", @"It may not work in DroidDeck yet. The log can show why: share it and add it to an issue on GitHub.", @"Share the log", ^{ share_logs(); });
+    tell(@"The game ended before it showed anything", @"It may not work in AirDeck yet. The log can show why: share it and add it to an issue on GitHub.", @"Share the log", ^{ share_logs(); });
 }
 
 // Steam's threads have no autorelease pool.

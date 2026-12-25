@@ -24,7 +24,7 @@ bool unlock_possible(void) {
 bool unlock_paired(void) { return [NSFileManager.defaultManager fileExistsAtPath:pairing_file()]; }
 void unlock_forget(void) { [NSFileManager.defaultManager removeItemAtPath:pairing_file() error:nil]; }
 
-// Pairing. iOS 27 finds the announced service, and asks for the passcode once "Pair with DroidDeck" is tapped in its Settings.
+// Pairing. iOS 27 finds the announced service, and asks for the passcode once "Pair with AirDeck" is tapped in its Settings.
 
 static NSNetService *service;
 static NSMutableDictionary *record;
@@ -72,7 +72,7 @@ void pair_begin(void (^ready)(void), void (^done)(NSString *)) {
         dispatch_async(dispatch_get_main_queue(), ^{
             [service stop]; service = nil;
             if (ok) [[NSURL fileURLWithPath:pairing_file()] setResourceValue:@YES forKey:NSURLIsExcludedFromBackupKey error:nil];
-            done(ok ? nil : c < 0 ? @"DroidDeck needs the Local Network permission for this. Allow it in Settings, Apps, DroidDeck, and try again."
+            done(ok ? nil : c < 0 ? @"AirDeck needs the Local Network permission for this. Allow it in Settings, Apps, AirDeck, and try again."
                                   : @"The iPhone did not finish pairing. Try again.");
             [UIApplication.sharedApplication endBackgroundTask:more]; more = UIBackgroundTaskInvalid;
         });

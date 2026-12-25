@@ -1,10 +1,10 @@
-# DroidDeck for iOS
+# AirDeck for iOS
 
 [![Opening the app, playing Thumper from Steam and quitting it from Steam's menu](docs/demo.webp)](docs/demo.mp4)
 
 <sub>Recorded on an iPhone 15 Plus, with waits cut short. A PC unlocked the app here in place of StikDebug. [Sharper video](docs/demo.mp4)</sub>
 
-Runs your Steam library on an iPhone, without a jailbreak and without streaming, as [DroidDeck](https://github.com/Droid-Deck/DroidDeck) does on Android.
+AirDeck runs your Steam library on iPhone without a jailbreak or streaming. Its Android counterpart is [DroidDeck](https://github.com/Droid-Deck/DroidDeck).
 An early version: expect rough edges.
 
 At its first start the app downloads **Steam from Valve's servers**, checks it against Valve's hashes, and never changes it. Steam runs in
@@ -16,21 +16,21 @@ GPU. Both 64-bit and 32-bit games work. Nothing of Valve's is in this repository
 You need an iPhone or iPad with **iOS 26 or later** and an A15 chip or newer, about 2 GB of free space, and a free Apple ID. It is developed on an
 iPhone 15 Plus with iOS 27.3.1; no other device or version has been tried here yet.
 
-1. Get `DroidDeck.ipa` from the [releases](https://github.com/Droid-Deck/DroidDeck-iOS/releases) and install it with a sideloading tool such as
+1. Get `AirDeck.ipa` from the [AirDeck releases](https://github.com/Megiddo-Cmd/AirDeck/releases) and install it with a sideloading tool such as
    [iloader](https://github.com/nab138/iloader) or SideStore. With a free Apple ID it has to be renewed every 7 days. Games need the app to have Apple's
    "Increased Memory Limit" right. iloader gives it; without it Steam runs, but the app says that games can't. Inside LiveContainer the app doesn't start.
    If the tool asks what to do with the app's extension, keep it: that is what unlocks the app.
-2. Open DroidDeck. It downloads Steam and then guides you through what unlocks it, because iOS lets an app run code it downloaded only when a debugger has
+2. Open AirDeck. It downloads Steam and then guides you through what unlocks it, because iOS lets an app run code it downloaded only when a debugger has
    approved that code. From iOS 27 on the app does this itself, at every start:
-   - Pair it with the iPhone once: Settings, Privacy & Security, Developer Mode, "Pair with DroidDeck".
-   - Install [Clash Mi](https://apps.apple.com/app/clash-mi/id6744321968), a free VPN app, and connect it with the profile that DroidDeck gives it. iOS
+   - Pair it with the iPhone once: Settings, Privacy & Security, Developer Mode, "Pair with AirDeck".
+   - Install [Clash Mi](https://apps.apple.com/app/clash-mi/id6744321968), a free VPN app, and connect it with the profile that AirDeck gives it. iOS
      accepts a debugger only from outside the iPhone, and this VPN leads from the iPhone to itself. It has to be on whenever Steam starts.
 3. Tap Start Steam. The same screen has the options, such as starting Steam as soon as the app opens.
 
-   On iOS 26, or if you prefer it, [StikDebug](https://github.com/StikDebug/StikDebug) unlocks the app instead; set it up as it explains. Start DroidDeck from
+   On iOS 26, or if you prefer it, [StikDebug](https://github.com/StikDebug/StikDebug) unlocks the app instead; set it up as it explains. Start AirDeck from
    its own icon, not from StikDebug's list, and choose no script for it there: the app brings its own. Other stores' ways to turn on JIT are not known to work.
 
-If the app or a game can't start, it says so. "Share the log" there has what an [issue](https://github.com/Droid-Deck/DroidDeck-iOS/issues) needs.
+If the app or a game can't start, it says so. "Share the log" there has what an [issue](https://github.com/Megiddo-Cmd/AirDeck/issues) needs.
 Your Steam login name and number are taken out of it.
 
 Windows games that are not from Steam: "Add a game" on the same screen copies a game's folder from the Files app, which also shows connected drives. The game
@@ -89,8 +89,7 @@ Metal 4 (iOS 26, A14 or newer), which games that use Vulkan get too. OpenGL goes
 
 ## Building
 
-`build.sh` makes `build/DroidDeck.ipa`, unsigned. It works on a Mac with Xcode, and elsewhere with LLVM and an iPhoneOS SDK in `src/sdks`. It needs Rust with
-the target `aarch64-apple-ios`. GitHub Actions builds it for every push; a tag such as `v0.1.0` makes a release.
+`build.sh` makes `build/DroidDeck.ipa`, unsigned; GitHub Actions publishes it as `AirDeck.ipa`. The internal build filename is retained for compatibility. It works on a Mac with Xcode, and elsewhere with LLVM and an iPhoneOS SDK in `src/sdks`. It needs Rust with the target `aarch64-apple-ios`. GitHub Actions builds it for every push; a tag such as `v0.1.0` makes a release.
 
 `wine/make.sh` builds Wine in Docker and packs our part of it. The zip goes into a release named after it, where the app downloads it
 when it is set up, and `app/windows-pack.json`, which says where it is and what its hash is, into a commit.

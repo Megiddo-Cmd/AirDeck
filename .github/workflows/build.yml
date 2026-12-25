@@ -24,10 +24,11 @@ jobs:
         run: |
           case $GITHUB_REF in refs/tags/v*) export VERSION=${GITHUB_REF_NAME#v} ;; esac
           bash build.sh
+          cp build/DroidDeck.ipa build/AirDeck.ipa
       - uses: actions/upload-artifact@v7
         with:
-          name: DroidDeck
-          path: build/DroidDeck.ipa
+          name: AirDeck
+          path: build/AirDeck.ipa
           if-no-files-found: error
   release:
     if: startsWith(github.ref, 'refs/tags/v')
@@ -39,10 +40,10 @@ jobs:
       - uses: actions/checkout@v7
       - uses: actions/download-artifact@v8
         with:
-          name: DroidDeck
+          name: AirDeck
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "DroidDeck ${GITHUB_REF_NAME#v}" --generate-notes
-          gh release upload "$GITHUB_REF_NAME" DroidDeck.ipa --clobber
+          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "AirDeck ${GITHUB_REF_NAME#v}" --generate-notes
+          gh release upload "$GITHUB_REF_NAME" AirDeck.ipa --clobber
