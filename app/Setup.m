@@ -128,7 +128,7 @@ static UIButton *pick(NSString *key, NSArray<NSString *> *names, NSArray<NSNumbe
 
 typedef enum { STEAM, PAIR, VPN, STIKDEBUG, HOME } Page;
 static NSArray<NSString *> *const FRONTEND_TABS = @[
-    @"steam", @"desktop", @"games", @"frozen", @"downloads", @"setup", @"updates", @"stores", @"recomps", @"soundtracks",
+    @"steam", @"games", @"frozen", @"downloads", @"setup", @"updates", @"stores", @"recomps", @"soundtracks",
     @"components", @"storage", @"sync", @"decky", @"boot-movies", @"npu", @"companions", @"nexus", @"android-apps", @"agent",
 ];
 
@@ -404,7 +404,7 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
 - (UIView *)tabNavigation {
     static NSDictionary<NSString *, NSArray<NSString *> *> *tabs;
     if (!tabs) tabs = @{
-        @"steam": @[@"Steam", @"gamecontroller.fill"], @"desktop": @[@"Desktop", @"desktopcomputer"], @"games": @[@"Games", @"gamecontroller.fill"],
+        @"steam": @[@"Steam", @"gamecontroller.fill"], @"games": @[@"Games", @"gamecontroller.fill"],
         @"frozen": @[@"Frozen", @"snowflake"], @"downloads": @[@"Downloads", @"arrow.down.circle"], @"setup": @[@"Setup", @"gearshape"],
         @"updates": @[@"Updates", @"arrow.clockwise"], @"stores": @[@"Stores", @"bag"], @"recomps": @[@"Recomps", @"sparkles"],
         @"soundtracks": @[@"Soundtracks", @"music.note"], @"components": @[@"Components", @"shippingbox"], @"storage": @[@"Storage", @"internaldrive"],
@@ -517,7 +517,6 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
     }
     NSDictionary<NSString *, NSArray<NSString *> *> *info = @{
         @"steam": @[@"Steam", @"Continue to Valve's Steam library, Store, Downloads, soundtrack player, community and cloud saves."],
-        @"desktop": @[@"Desktop compatibility", @"AirDeck keeps its iOS-native launch, Proton/Wine and desktop compatibility layers. Android desktop-session controls and Android window-management APIs are not part of this iOS build."],
         @"frozen": @[@"Frozen apps", @"Android process freezing relies on Android system services. iOS suspends apps under its own lifecycle rules, so this feature cannot be reproduced as an iOS app control."],
         @"stores": @[@"Stores", @"The Steam Store is available inside Valve's client. Android third-party store connectors require Android-specific install and permission services."],
         @"recomps": @[@"Recommendations", @"Steam recommendations and discovery are available in the Steam client. Android device-specific recommendation sources are not available in this iOS build."],
