@@ -127,6 +127,10 @@ static UIButton *pick(NSString *key, NSArray<NSString *> *names, NSArray<NSNumbe
 }
 
 typedef enum { STEAM, PAIR, VPN, STIKDEBUG, HOME } Page;
+static NSArray<NSString *> *const FRONTEND_TABS = @[
+    @"steam", @"desktop", @"games", @"frozen", @"downloads", @"setup", @"updates", @"stores", @"recomps", @"soundtracks",
+    @"components", @"storage", @"sync", @"decky", @"boot-movies", @"npu", @"companions", @"nexus", @"android-apps", @"agent",
+];
 
 @interface Setup : UIViewController
 @property(nonatomic) UIScrollView *scroll;
@@ -135,7 +139,7 @@ typedef enum { STEAM, PAIR, VPN, STIKDEBUG, HOME } Page;
 @property(nonatomic) UIView *splash;
 @property(nonatomic) UILabel *doing, *amount;  // what is being done while Steam starts, and how far the download is
 @property(nonatomic) UIProgressView *bar;
-@property(nonatomic) NSString *problem, *drawn, *copied;
+@property(nonatomic) NSString *problem, *drawn, *copied, *selectedTab;
 @property(nonatomic) NSTimer *watch;
 @property(nonatomic) int vpn;  // 1 on, 0 off, -1 not known yet
 @property(nonatomic) bool busy, copying, started, starting, asking, broken, looking;
@@ -167,6 +171,7 @@ typedef enum { STEAM, PAIR, VPN, STIKDEBUG, HOME } Page;
 
 - (instancetype)init {
     if ((self = [super init])) {
+        self.selectedTab = @"steam";
         self.vpn = -1;
         self.starting = [SAVED boolForKey:@"startAtOnce"] && [self page] == HOME;
     }
@@ -309,7 +314,7 @@ typedef enum { STEAM, PAIR, VPN, STIKDEBUG, HOME } Page;
     Page page = [self page];
     bool vpnApp = can_open(@"clashmi://"), profile = [SAVED boolForKey:@"vpnProfile"];
     // Drawn anew only when something is different, so that an open menu stays
-    NSString *now = [NSString stringWithFormat:@"%d %d %d %d %d %d %d %d %d %@ %@ %@", page, self.busy, vpnApp, profile, self.vpn, [self own], [self stikdebug], self.broken, self.copying, self.problem, self.copied, own_games()];
+    NSString *now = [NSString stringWithFormat:@"%d %d %d %d %d %d %d %d %d %@ %@ %@ %@", page, self.busy, vpnApp, profile, self.vpn, [self own], [self stikdebug], self.broken, self.copying, self.problem, self.copied, self.selectedTab, own_games()];
     if ([now isEqual:self.drawn]) return;
     self.drawn = now;
     for (UIStackView *s in @[self.content, self.bottom]) for (UIView *v in s.arrangedSubviews) [v removeFromSuperview];
@@ -375,6 +380,141 @@ typedef enum { STEAM, PAIR, VPN, STIKDEBUG, HOME } Page;
 - (UIView *)homeSection:(NSString *)title rows:(NSArray<UIView *> *)rows {
     return stack(UILayoutConstraintAxisVertical, 8, @[[self title:title], card(rows)]);
 }
+- (void)chooseTab:(NSString *)tab {
+    if ([self.selectedTab isEqualToString:tab]) return;
+    self.selectedTab = tab;
+    self.drawn = nil;
+    [self refresh];
+}
+- (UIView *)tabNavigation {
+    static NSDictionary<NSString *, NSArray<NSString *> *> *tabs;
+    if (!tabs) tabs = @{
+        @"steam": @[@"Steam", @"gamecontroller.fill"], @"desktop": @[@"Desktop", @"desktopcomputer"], @"games": @[@"Games", @"gamecontroller.fill"],
+        @"frozen": @[@"Frozen", @"snowflake"], @"downloads": @[@"Downloads", @"arrow.down.circle"], @"setup": @[@"Setup", @"gearshape"],
+        @"updates": @[@"Updates", @"arrow.clockwise"], @"stores": @[@"Stores", @"bag"], @"recomps": @[@"Recomps", @"sparkles"],
+        @"soundtracks": @[@"Soundtracks", @"music.note"], @"components": @[@"Components", @"shippingbox"], @"storage": @[@"Storage", @"internaldrive"],
+        @"sync": @[@"Sync", @"arrow.triangle.2.circlepath"], @"decky": @[@"Decky", @"puzzlepiece.extension"], @"boot-movies": @[@"Boot movies", @"film"],
+        @"npu": @[@"NPU", @"cpu"], @"companions": @[@"Companions", @"rectangle.on.rectangle"], @"nexus": @[@"Nexus", @"person.3"],
+        @"android-apps": @[@"Android apps", @"apps.iphone"], @"agent": @[@"Agent", @"bubble.left.and.bubble.right"],
+    };
+    UIScrollView *scroll = [UIScrollView new];
+    scroll.showsHorizontalScrollIndicator = NO;
+    scroll.alwaysBounceHorizontal = YES;
+    UIStackView *items = stack(UILayoutConstraintAxisHorizontal, 8, @[]);
+    items.translatesAutoresizingMaskIntoConstraints = NO;
+    [scroll addSubview:items];
+    [NSLayoutConstraint activateConstraints:@[
+        [items.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor],
+        [items.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor],
+        [items.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor],
+        [items.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor],
+        [items.heightAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.heightAnchor],
+        [items.widthAnchor constraintGreaterThanOrEqualToAnchor:scroll.frameLayoutGuide.widthAnchor],
+    ]];
+    for (NSString *key in FRONTEND_TABS) {
+        NSArray<NSString *> *definition = tabs[key];
+        BOOL active = [self.selectedTab isEqualToString:key];
+        UIButtonConfiguration *look = UIButtonConfiguration.tintedButtonConfiguration;
+        look.title = definition[0];
+        look.image = [UIImage systemImageNamed:definition[1]];
+        look.imagePadding = 6;
+        look.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
+        look.contentInsets = NSDirectionalEdgeInsetsMake(8, 12, 8, 12);
+        look.baseBackgroundColor = active ? BLUE : CARD;
+        look.baseForegroundColor = active ? UIColor.whiteColor : SOFT;
+        UIButton *button = [UIButton buttonWithConfiguration:look primaryAction:nil];
+        NSString *chosen = [key copy];
+        [button addAction:[UIAction actionWithHandler:^(UIAction *action) { [self chooseTab:chosen]; }]
+         forControlEvents:UIControlEventTouchUpInside];
+        [items addArrangedSubview:button];
+    }
+    scroll.translatesAutoresizingMaskIntoConstraints = NO;
+    [scroll.heightAnchor constraintEqualToConstant:46].active = YES;
+    return scroll;
+}
+- (void)drawSelectedTab {
+    NSString *tab = self.selectedTab ?: @"steam";
+    if ([tab isEqualToString:@"games"]) {
+        NSMutableArray<UIView *> *rows = [NSMutableArray new];
+        [rows addObject:row(symbol(@"books.vertical.fill", 20, BLUE), @"Steam library", @"Browse your collection in Steam. Games run locally through the iOS-compatible runtime.", nil)];
+        for (NSString *name in own_games()) {
+            UIButton *remove = [self link:@"Remove" does:^{}];
+            UIButtonConfiguration *look = remove.configuration; look.contentInsets = NSDirectionalEdgeInsetsZero; remove.configuration = look;
+            UIAction *sure = [UIAction actionWithTitle:@"Delete the game and its files" image:nil identifier:nil handler:^(UIAction *action) { own_game_remove(name); self.drawn = nil; [self refresh]; }];
+            sure.attributes = UIMenuElementAttributesDestructive;
+            remove.menu = [UIMenu menuWithChildren:@[sure]]; remove.showsMenuAsPrimaryAction = YES;
+            [rows addObject:row(nil, name, @"Imported Windows game", remove)];
+        }
+        UIButton *add = [self link:self.copying ? @"Adding…" : @"Choose" does:^{ own_game_add(self, ^(NSString *what, bool busy) { self.copied = what; self.copying = busy; self.drawn = nil; [self refresh]; }); }];
+        UIButtonConfiguration *style = add.configuration; style.contentInsets = NSDirectionalEdgeInsetsZero; add.configuration = style;
+        add.enabled = !self.copying;
+        [rows addObject:row(nil, @"Add a non-Steam game", self.copied ?: @"Choose its folder in Files", add)];
+        [self add:[self homeSection:@"Games" rows:rows] space:12];
+        [self add:card(@[row(symbol(@"info.circle", 18, SOFT), @"Steam titles", @"The complete Steam library, artwork, store and cloud-save screens are provided by Valve's Steam client.", nil)]) space:12];
+        return;
+    }
+    if ([tab isEqualToString:@"setup"] || [tab isEqualToString:@"input"]) {
+        NSMutableArray<UIView *> *rows = [NSMutableArray arrayWithArray:@[
+            row(nil, @"Start Steam when the app opens", @"Launch directly into your library", toggle(@"startAtOnce")),
+            row(nil, @"Unlock method", @"DroidDeck or StikDebug", menu(@[[UIAction actionWithTitle:@"DroidDeck" image:nil identifier:nil handler:^(UIAction *a) { [self useOwn:true]; }], [UIAction actionWithTitle:@"StikDebug" image:nil identifier:nil handler:^(UIAction *a) { [self useOwn:false]; }]])),
+            row(nil, @"Control size", nil, pick(@"controlsSize", @[@"Small", @"Medium", @"Large"], @[@.85, @1, @1.15])),
+            row(nil, @"Control visibility", nil, pick(@"controlsAlpha", @[@"Faint", @"Medium", @"Strong"], @[@.35, @.6, @.9])),
+            row(nil, @"Right trackpad instead of stick", nil, toggle(@"controlsTrackpad")),
+            row(nil, @"Back buttons", nil, toggle(@"controlsBack")),
+            row(nil, @"Vibrate when touched", nil, toggle(@"controlsTap")),
+            row(nil, @"Controller rumble", nil, toggle(@"controlsRumble")),
+        ]];
+        if ([tab isEqualToString:@"setup"]) {
+            UIButton *pairButton = [self link:unlock_paired() ? @"Review" : @"Pair" does:^{ [self pair]; }];
+            [rows addObject:row(symbol(@"iphone.gen3.radiowaves.left.and.right", 20, BLUE), @"Developer Mode pairing", @"Pair this iPhone once from iOS Settings using Developer Mode.", pairButton)];
+            UIButton *share = [self link:@"Share" does:^{ [self shareLog]; }];
+            UIButton *reset = [self link:@"Reset" does:^{}];
+            for (UIButton *b in @[share, reset]) { UIButtonConfiguration *look = b.configuration; look.contentInsets = NSDirectionalEdgeInsetsZero; b.configuration = look; }
+            UIAction *unlocking = [UIAction actionWithTitle:@"Unlocking" image:nil identifier:nil handler:^(UIAction *a) { [self reset:false]; }];
+            UIAction *everything = [UIAction actionWithTitle:@"Unlocking, and download Steam again" image:nil identifier:nil handler:^(UIAction *a) { [self reset:true]; }];
+            unlocking.attributes = everything.attributes = UIMenuElementAttributesDestructive;
+            reset.menu = [UIMenu menuWithTitle:@"Your login, games and saves stay." children:@[unlocking, everything]];
+            reset.showsMenuAsPrimaryAction = YES;
+            [rows addObject:row(nil, @"Help and diagnostics", @"Share the latest startup log or reset setup", share)];
+            [rows addObject:row(nil, @"Set up again", nil, reset)];
+        }
+        [self add:[self homeSection:[tab isEqualToString:@"input"] ? @"Input settings" : @"Setup" rows:rows] space:12];
+        return;
+    }
+    if ([tab isEqualToString:@"downloads"] || [tab isEqualToString:@"updates"] || [tab isEqualToString:@"components"] || [tab isEqualToString:@"storage"]) {
+        NSString *steam = valve_here() ? @"Installed" : @"Not installed";
+        NSString *windows = windows_here() ? @"Installed" : @"Not installed";
+        NSArray<UIView *> *rows = @[
+            row(symbol(@"checkmark.seal", 20, BLUE), @"Valve Steam client", steam, nil),
+            row(symbol(@"shippingbox", 20, BLUE), @"Proton / Windows runtime", windows, nil),
+            row(nil, @"Updates", @"Runtime bundle updates are checked as part of the iOS app's Steam startup flow.", nil),
+        ];
+        NSString *title = [tab isEqualToString:@"downloads"] ? @"Downloads" : [tab isEqualToString:@"updates"] ? @"Updates" : [tab isEqualToString:@"storage"] ? @"Installed components & storage" : @"Compatibility components";
+        [self add:[self homeSection:title rows:rows] space:12];
+        return;
+    }
+    NSDictionary<NSString *, NSArray<NSString *> *> *info = @{
+        @"steam": @[@"Steam", @"Continue to Valve's Steam library, Store, Downloads, soundtrack player, community and cloud saves."],
+        @"desktop": @[@"Desktop compatibility", @"DroidDeck keeps its iOS-native launch, Proton/Wine and desktop compatibility layers. Android desktop-session controls and Android window-management APIs are not part of this iOS build."],
+        @"frozen": @[@"Frozen apps", @"Android process freezing relies on Android system services. iOS suspends apps under its own lifecycle rules, so this feature cannot be reproduced as an iOS app control."],
+        @"stores": @[@"Stores", @"The Steam Store is available inside Valve's client. Android third-party store connectors require Android-specific install and permission services."],
+        @"recomps": @[@"Recommendations", @"Steam recommendations and discovery are available in the Steam client. Android device-specific recommendation sources are not available in this iOS build."],
+        @"soundtracks": @[@"Soundtracks", @"Steam soundtrack management is provided by Valve's Steam client; the iOS app does not maintain a separate soundtrack library."],
+        @"sync": @[@"Sync", @"Steam Cloud sync remains managed by Steam. Android file-sync and background transfer services are not used by the iOS runtime."],
+        @"decky": @[@"Decky plugins", @"Decky is a Steam Deck/Linux plugin loader and cannot run inside this iOS app."],
+        @"boot-movies": @[@"Boot movies", @"Steam Deck boot animations and Android boot-movie installation are not supported by iOS."],
+        @"npu": @[@"NPU", @"The Android NPU driver and device-tuning controls are platform-specific. This iOS build retains its Metal-based graphics compatibility path."],
+        @"companions": @[@"Companions", @"Android companion-device and Quest features require platform services that this iOS target does not include."],
+        @"nexus": @[@"Nexus Mods", @"Nexus Mods integration is not currently implemented in the iOS app. The existing Steam/Proton compatibility workflow is unchanged."],
+        @"android-apps": @[@"Android apps", @"Android APK installation and Android home-screen integration cannot be used on iPhone or iPad."],
+        @"agent": @[@"Agent", @"The Android agent/companion service depends on Android background and accessibility APIs and is not included in the iOS target."],
+    };
+    NSArray<NSString *> *copy = info[tab] ?: info[@"steam"];
+    [self add:[self homeSection:copy[0] rows:@[row(symbol(@"info.circle", 20, BLUE), copy[0], copy[1], nil)]] space:12];
+    if ([tab isEqualToString:@"steam"] || [tab isEqualToString:@"stores"] || [tab isEqualToString:@"soundtracks"]) {
+        [self add:card(@[row(symbol(@"gamecontroller", 20, BLUE), @"Open Steam", @"Your Steam experience remains powered by Valve's client.", nil)]) space:12];
+    }
+}
 - (void)drawHome {
     bool own = [self own], off = own && self.vpn == 0;
     NSString *version = NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"];
@@ -387,71 +527,8 @@ typedef enum { STEAM, PAIR, VPN, STIKDEBUG, HOME } Page;
         : row(symbol(@"circle.dotted", 20, SOFT), @"Checking readiness", @"DroidDeck is checking the unlock connection.", nil);
     [self add:card(@[state]) space:16];
 
-    NSMutableArray<UIView *> *start = [NSMutableArray arrayWithObject:row(symbol(@"play.rectangle.fill", 20, BLUE), @"Start Steam", @"Open your library and launch games on this device.", nil)];
-    [start addObject:row(nil, @"Start when the app opens", @"Skip this screen next time", toggle(@"startAtOnce"))];
-    if (unlock_possible()) {
-        UIAction *(^way)(NSString *, bool) = ^(NSString *name, bool yes) {
-            UIAction *a = [UIAction actionWithTitle:name image:nil identifier:nil handler:^(UIAction *x) { [self useOwn:yes]; }];
-            a.state = yes == own ? UIMenuElementStateOn : UIMenuElementStateOff;
-            return a;
-        };
-        [start addObject:row(nil, @"Unlock method", nil, menu(@[way(@"DroidDeck", true), way(@"StikDebug", false)]))];
-    }
-
-    NSMutableArray<UIView *> *library = [NSMutableArray new];
-    [library addObject:row(symbol(@"books.vertical.fill", 20, BLUE), @"Steam library", @"Windows games run locally through the iOS-compatible Proton runtime.", nil)];
-    for (NSString *name in own_games()) {
-        UIButton *remove = [self link:@"Remove" does:^{}];
-        UIButtonConfiguration *look = remove.configuration; look.contentInsets = NSDirectionalEdgeInsetsZero; remove.configuration = look;
-        UIAction *sure = [UIAction actionWithTitle:@"Delete the game and its files" image:nil identifier:nil handler:^(UIAction *a) { own_game_remove(name); [self refresh]; }];
-        sure.attributes = UIMenuElementAttributesDestructive;
-        remove.menu = [UIMenu menuWithChildren:@[sure]]; remove.showsMenuAsPrimaryAction = YES;
-        [library addObject:row(nil, name, @"Added Windows game", remove)];
-    }
-    UIButton *more = [self link:self.copying ? @"Adding…" : @"Choose" does:^{ own_game_add(self, ^(NSString *what, bool busy) { self.copied = what; self.copying = busy; [self refresh]; }); }];
-    UIButtonConfiguration *moreLook = more.configuration; moreLook.contentInsets = NSDirectionalEdgeInsetsZero; more.configuration = moreLook;
-    more.enabled = !self.copying;
-    [library addObject:row(nil, @"Add a non-Steam game", self.copied ?: @"Choose its folder in Files", more)];
-
-    NSArray<UIView *> *input = @[
-        row(nil, @"Control size", nil, pick(@"controlsSize", @[@"Small", @"Medium", @"Large"], @[@.85, @1, @1.15])),
-        row(nil, @"Control visibility", nil, pick(@"controlsAlpha", @[@"Faint", @"Medium", @"Strong"], @[@.35, @.6, @.9])),
-        row(nil, @"Right trackpad instead of stick", nil, toggle(@"controlsTrackpad")),
-        row(nil, @"Back buttons", nil, toggle(@"controlsBack")),
-        row(nil, @"Vibrate when touched", nil, toggle(@"controlsTap")),
-        row(nil, @"Controller rumble", nil, toggle(@"controlsRumble")),
-    ];
-    UIButton *share = [self link:@"Share" does:^{ [self shareLog]; }];
-    UIButton *reset = [self link:@"Reset" does:^{}];
-    for (UIButton *b in @[share, reset]) { UIButtonConfiguration *look = b.configuration; look.contentInsets = NSDirectionalEdgeInsetsZero; b.configuration = look; }
-    UIAction *unlocking = [UIAction actionWithTitle:@"Unlocking" image:nil identifier:nil handler:^(UIAction *a) { [self reset:false]; }];
-    UIAction *all = [UIAction actionWithTitle:@"Unlocking, and download Steam again" image:nil identifier:nil handler:^(UIAction *a) { [self reset:true]; }];
-    all.attributes = unlocking.attributes = UIMenuElementAttributesDestructive;
-    reset.menu = [UIMenu menuWithTitle:@"Your login, games and saves stay." children:@[unlocking, all]];
-    reset.showsMenuAsPrimaryAction = YES;
-    NSArray<UIView *> *help = @[
-        row(symbol(@"questionmark.circle", 20, SOFT), @"Help and diagnostics", @"Share the log of the last start", share),
-        row(nil, @"Set up again", @"Reset unlock or download Steam again", reset),
-    ];
-
-    UIView *librarySection = [self homeSection:@"Library" rows:library];
-    UIView *startSection = [self homeSection:@"Play" rows:start];
-    UIView *inputSection = [self homeSection:@"Input" rows:input];
-    UIView *helpSection = [self homeSection:@"Help & support" rows:help];
-    if (self.traitCollection.horizontalSizeClass == UIUserInterfaceSizeClassRegular) {
-        UIStackView *left = stack(UILayoutConstraintAxisVertical, 16, @[startSection, librarySection]);
-        UIStackView *right = stack(UILayoutConstraintAxisVertical, 16, @[inputSection, helpSection]);
-        UIStackView *columns = stack(UILayoutConstraintAxisHorizontal, 18, @[left, right]);
-        columns.alignment = UIStackViewAlignmentTop;
-        columns.distribution = UIStackViewDistributionFillEqually;
-        [self add:columns space:12];
-    } else {
-        [self add:startSection space:12];
-        [self add:librarySection space:12];
-        [self add:inputSection space:12];
-        [self add:helpSection space:12];
-    }
-
+    [self add:[self tabNavigation] space:12];
+    [self drawSelectedTab];
     if (self.broken) return;
     [self.bottom addArrangedSubview:[self button:off ? @"Turn on the VPN" : @"Start Steam" does:^{
         if (off) open_page(@"clashmi://connect");
@@ -484,6 +561,7 @@ typedef enum { STEAM, PAIR, VPN, STIKDEBUG, HOME } Page;
 - (void)pair {
     pair_begin(^{ open_page(@"App-prefs:"); }, ^(NSString *problem) {
         self.problem = problem;
+        self.drawn = nil;
         [self refresh];
     });
 }
