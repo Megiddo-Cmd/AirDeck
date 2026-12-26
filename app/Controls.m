@@ -22,6 +22,8 @@ static void (*show_game)(int state);  // set while a game runs
 static bool game_shown;
 extern void cef_host_compose(int state);  // CefHost.m
 extern void steam_page_run(const char *script);  // CefHost.m
+extern bool controls_to_game(void);
+extern void controls_game_key(int vk, bool down);  // SteamInput.m
 
 // The reader can miss a release or a whole game. Track ownership at the transition.
 static bool game_input;
@@ -204,7 +206,7 @@ EX void pad_rumble(int number, uint16_t strong, uint16_t weak) {
 
 // The controls on the screen
 
-typedef enum { BUTTON, STICK, CROSS, TRACKPAD } Kind;
+typedef enum { BUTTON, STICK, CROSS, TRACKPAD, KEY } Kind;
 @interface Control : NSObject
 @property(nonatomic) Kind kind;
 @property(nonatomic) uint32_t low, high;
@@ -218,6 +220,9 @@ typedef enum { BUTTON, STICK, CROSS, TRACKPAD } Kind;
 @property(nonatomic) NSTimeInterval ended;
 @property bool linger;  // let go, but not for long enough
 @property double began;
+@property(nonatomic) uint16_t keyCode, keyCode2;
+@property(nonatomic) uint8_t keyModifiers;
+@property(nonatomic) bool keyHeld;
 @property(nonatomic) CAShapeLayer *shape, *knob;
 @property(nonatomic) CATextLayer *text;
 @end
@@ -226,13 +231,14 @@ typedef enum { BUTTON, STICK, CROSS, TRACKPAD } Kind;
 
 @interface ControlsView : UIView
 @property(nonatomic) NSMutableArray<Control *> *controls;
-@property(nonatomic) UIButton *toggle, *back;
+@property(nonatomic) UIButton *toggle, *keyboardToggle, *back;
 @end
 static UIWindow *window;
 static ControlsView *view;
 
 static NSString *place(void) { return show_game && game_shown ? @"controlsInGames" : @"controlsInSteam"; }
 static bool keyboard;  // Steam's is open. It needs the room, and is for fingers.
+static bool keyboardOverlay;
 static bool shown(void) { return !keyboard && [SAVED boolForKey:place()]; }
 
 @implementation ControlsView
@@ -241,7 +247,13 @@ static bool shown(void) { return !keyboard && [SAVED boolForKey:place()]; }
     self.multipleTouchEnabled = YES;
     self.controls = [NSMutableArray new];
     self.toggle = [self button:@"gamecontroller.fill" title:nil action:@selector(flip)];
+    self.toggle.accessibilityLabel = @"Show or hide on-screen gamepad controls";
+    self.toggle.accessibilityHint = @"Tap to toggle the touch controls. Open its options to adjust the overlay.";
+    self.keyboardToggle = [self button:@"keyboard" title:@"Keys" action:@selector(flipKeyboard)];
+    self.keyboardToggle.accessibilityLabel = @"Show keyboard overlay";
+    self.keyboardToggle.accessibilityHint = @"Q, W, E, A, S, D, Z, X, C, Escape, Space, eight directions and shortcuts.";
     self.back = [self button:@"play.fill" title:@"Back to the game" action:@selector(backToGame)];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(rebuild) name:@"AirDeckControlsVisibilityChanged" object:nil];
     return self;
 }
 - (UIButton *)button:(NSString *)image title:(NSString *)title action:(SEL)action {
@@ -255,8 +267,36 @@ static bool shown(void) { return !keyboard && [SAVED boolForKey:place()]; }
     [self addSubview:b];
     return b;
 }
-- (void)flip { [SAVED setBool:!shown() forKey:place()]; [self rebuild]; }
+- (void)flip {
+    if (keyboardOverlay) { keyboardOverlay = false; [SAVED setBool:YES forKey:place()]; }
+    else [SAVED setBool:!shown() forKey:place()];
+    [self rebuild];
+}
+- (void)flipKeyboard { keyboardOverlay = !keyboardOverlay; [self rebuild]; }
 - (void)backToGame { steam_page_run("steamPlay.resume()"); }
+- (void)pressKey:(Control *)c {
+    if (!c.keyCode || c.keyHeld) return;
+    if (c.keyModifiers & 1) controls_game_key(0x11, true);  // Ctrl
+    if (c.keyModifiers & 2) controls_game_key(0x10, true);  // Shift
+    if (c.keyModifiers & 4) controls_game_key(0x12, true);  // Alt
+    controls_game_key(c.keyCode, true);
+    if (c.keyCode2) controls_game_key(c.keyCode2, true);
+    c.keyHeld = true;
+}
+- (void)releaseKey:(Control *)c {
+    if (!c.keyHeld) return;
+    if (c.keyCode2) controls_game_key(c.keyCode2, false);
+    controls_game_key(c.keyCode, false);
+    if (c.keyModifiers & 4) controls_game_key(0x12, false);
+    if (c.keyModifiers & 2) controls_game_key(0x10, false);
+    if (c.keyModifiers & 1) controls_game_key(0x11, false);
+    c.keyHeld = false;
+}
+- (Control *)addKey:(NSString *)title code:(uint16_t)code second:(uint16_t)second modifiers:(uint8_t)modifiers at:(CGPoint)at size:(CGSize)size {
+    Control *c = [self add:KEY title:title low:0 high:0 at:at size:size];
+    c.keyCode = code; c.keyCode2 = second; c.keyModifiers = modifiers;
+    return c;
+}
 - (UIMenu *)options {
     UIAction *(^choice)(NSString *, NSString *, float) = ^(NSString *title, NSString *key, float value) {
         UIAction *a = [UIAction actionWithTitle:title image:nil identifier:nil handler:^(UIAction *x) { [SAVED setFloat:value forKey:key]; [self rebuild]; }];
@@ -294,7 +334,7 @@ static bool shown(void) { return !keyboard && [SAVED boolForKey:place()]; }
         CGPathRef both = CGPathCreateCopyByUnioningPath(p.CGPath, q.CGPath, false);
         c.shape.path = both;
         CGPathRelease(both);
-    } else c.shape.path = [UIBezierPath bezierPathWithRoundedRect:r cornerRadius:kind == TRACKPAD ? 14 : MIN(size.width, size.height) / 2].CGPath;
+    } else c.shape.path = [UIBezierPath bezierPathWithRoundedRect:r cornerRadius:kind == KEY ? 8 : kind == TRACKPAD ? 14 : MIN(size.width, size.height) / 2].CGPath;
     [self.layer addSublayer:c.shape];
     if (kind == STICK) {
         CGFloat k = size.width * .27;
@@ -320,14 +360,14 @@ static bool shown(void) { return !keyboard && [SAVED boolForKey:place()]; }
 // Placed for two thumbs, measured from the corners in points. The sticks and buttons are where an Xbox controller has them.
 - (void)rebuild {
     [CATransaction begin]; [CATransaction setDisableActions:YES];
-    for (Control *c in self.controls) { [c.shape removeFromSuperlayer]; [c.knob removeFromSuperlayer]; [c.text removeFromSuperlayer]; }
+    for (Control *c in self.controls) { [self releaseKey:c]; [c.shape removeFromSuperlayer]; [c.knob removeFromSuperlayer]; [c.text removeFromSuperlayer]; }
     [self.controls removeAllObjects];
     on_screen = (Pad){0};
     publish();
     CGSize all = self.bounds.size;
     UIEdgeInsets edge = self.safeAreaInsets;
     CGFloat side = MAX(MAX(edge.left, edge.right) - 24, 10), k = [SAVED floatForKey:@"controlsSize"] * MIN(all.height / 430, 1.4), W = all.width, H = all.height;
-    if (shown()) {
+    if (shown() && !keyboardOverlay) {
         CGPoint (^left)(CGFloat, CGFloat) = ^(CGFloat x, CGFloat y) { return CGPointMake(side + x * k, H - y * k); };
         CGPoint (^right)(CGFloat, CGFloat) = ^(CGFloat x, CGFloat y) { return CGPointMake(W - side - x * k, H - y * k); };
         CGSize shoulder = {74 * k, 36 * k}, round = {50 * k, 50 * k}, small = {46 * k, 28 * k}, big = {116 * k, 116 * k};
@@ -356,14 +396,45 @@ static bool shown(void) { return !keyboard && [SAVED boolForKey:place()]; }
             [self add:BUTTON title:@"R5" low:PAD_R5 high:0 at:right(172, 190) size:small];
         }
     }
+    if (keyboardOverlay && show_game && controls_to_game()) {
+        CGFloat kw = MAX(40, MIN(56, W * .062)), kh = MAX(34, MIN(48, H * .12)), gap = 6;
+        CGFloat total = 7 * kw + 6 * gap, x = (W - total) / 2;
+        CGFloat step = kh + gap, y = H - 4 * kh - 3 * gap - 12;
+        CGPoint (^keyAt)(int, int) = ^CGPoint(int col, int row) { return CGPointMake(x + kw / 2 + col * (kw + gap), y + kh / 2 + row * step); };
+        CGSize keySize = CGSizeMake(kw, kh);
+        NSArray<NSArray<NSString *> *> *letters = @[@[@"Q", @"W", @"E"], @[@"A", @"S", @"D"], @[@"Z", @"X", @"C"]];
+        for (int row = 0; row < 3; row++) for (int col = 0; col < 3; col++) {
+            NSString *letter = letters[row][col];
+            [self addKey:letter code:(uint16_t)letter.UTF8String[0] second:0 modifiers:0 at:keyAt(col, row) size:keySize];
+        }
+        [self addKey:@"Esc" code:0x1B second:0 modifiers:0 at:keyAt(0, -1) size:keySize];
+        [self addKey:@"Undo" code:'Z' second:0 modifiers:1 at:keyAt(1, -1) size:keySize];
+        [self addKey:@"Redo" code:'Y' second:0 modifiers:1 at:keyAt(2, -1) size:keySize];
+        [self addKey:@"Save" code:'S' second:0 modifiers:1 at:keyAt(4, -1) size:keySize];
+        [self addKey:@"Space" code:0x20 second:0 modifiers:0 at:CGPointMake(x + (3 * kw + 2 * gap) / 2, y + 3 * step) size:CGSizeMake(3 * kw + 2 * gap, kh)];
+        [self addKey:@"↖" code:0x26 second:0x25 modifiers:0 at:keyAt(4, 0) size:keySize];
+        [self addKey:@"↑" code:0x26 second:0 modifiers:0 at:keyAt(5, 0) size:keySize];
+        [self addKey:@"↗" code:0x26 second:0x27 modifiers:0 at:keyAt(6, 0) size:keySize];
+        [self addKey:@"←" code:0x25 second:0 modifiers:0 at:keyAt(4, 1) size:keySize];
+        [self addKey:@"→" code:0x27 second:0 modifiers:0 at:keyAt(6, 1) size:keySize];
+        [self addKey:@"↙" code:0x28 second:0x25 modifiers:0 at:keyAt(4, 2) size:keySize];
+        [self addKey:@"↓" code:0x28 second:0 modifiers:0 at:keyAt(5, 2) size:keySize];
+        [self addKey:@"↘" code:0x28 second:0x27 modifiers:0 at:keyAt(6, 2) size:keySize];
+    }
     [CATransaction commit];
     self.toggle.menu = [self options];
-    self.toggle.alpha = shown() ? .8 : .45;
-    CGSize t = [self.toggle sizeThatFits:all], b = [self.back sizeThatFits:all];
-    self.toggle.frame = CGRectMake(W / 2 - t.width / 2, 6, t.width, t.height);
+    self.toggle.alpha = keyboardOverlay ? .45 : shown() ? .8 : .45;
+    self.toggle.accessibilityLabel = keyboardOverlay ? @"Switch to gamepad controls" : shown() ? @"Hide on-screen gamepad controls" : @"Show on-screen gamepad controls";
+    self.keyboardToggle.alpha = keyboardOverlay ? .8 : .45;
+    self.keyboardToggle.accessibilityLabel = keyboardOverlay ? @"Hide keyboard overlay" : @"Show keyboard overlay";
+    self.keyboardToggle.hidden = !show_game || !controls_to_game();
+    CGSize t = [self.toggle sizeThatFits:all], k = [self.keyboardToggle sizeThatFits:all], b = [self.back sizeThatFits:all];
+    CGFloat left = MAX(10, self.safeAreaInsets.left + 8), top = MAX(4, self.safeAreaInsets.top) + 6;
+    self.toggle.frame = CGRectMake(left, top, t.width, t.height);
+    self.keyboardToggle.frame = CGRectMake(left + t.width + 8, top, k.width, k.height);
     self.back.hidden = !show_game || game_shown;
-    self.back.frame = CGRectMake(W / 2 + t.width / 2 + 8, 6, b.width, b.height);
-    [self bringSubviewToFront:self.toggle]; [self bringSubviewToFront:self.back];
+    self.back.frame = CGRectMake(left + t.width + (self.keyboardToggle.hidden ? 8 : k.width + 16), top, b.width, b.height);
+    [self bringSubviewToFront:self.toggle]; [self bringSubviewToFront:self.keyboardToggle]; [self bringSubviewToFront:self.back];
 }
 - (void)layoutSubviews { [super layoutSubviews]; [self rebuild]; }
 - (Control *)controlAt:(CGPoint)p {
@@ -376,7 +447,7 @@ static bool shown(void) { return !keyboard && [SAVED boolForKey:place()]; }
     return best;
 }
 - (UIView *)hitTest:(CGPoint)p withEvent:(UIEvent *)e {
-    for (UIButton *b in @[self.toggle, self.back]) if (!b.hidden && CGRectContainsPoint(CGRectInset(b.frame, -4, -4), p)) return b;
+    for (UIButton *b in @[self.toggle, self.keyboardToggle, self.back]) if (!b.hidden && CGRectContainsPoint(CGRectInset(b.frame, -4, -4), p)) return b;
     return [self controlAt:p] ? self : nil;
 }
 - (void)update {
@@ -420,7 +491,8 @@ static bool shown(void) { return !keyboard && [SAVED boolForKey:place()]; }
         if (!c || c.touch) continue;
         c.touch = t; c.linger = false; c.began = CACurrentMediaTime();
         c.click = t.timestamp - c.ended < .3;
-        if (c.kind != BUTTON) [self move:c to:[t locationInView:self]];
+        if (c.kind == KEY) [self pressKey:c];
+        if (c.kind != BUTTON && c.kind != KEY) [self move:c to:[t locationInView:self]];
         if ([SAVED boolForKey:@"controlsTap"]) [tap impactOccurredWithIntensity:.5];
     }
     [self update];
@@ -429,9 +501,15 @@ static bool shown(void) { return !keyboard && [SAVED boolForKey:place()]; }
     for (Control *c in self.controls) {
         if (!c.touch || ![touches containsObject:c.touch]) continue;
         CGPoint p = [c.touch locationInView:self];
-        if (c.kind != BUTTON) { [self move:c to:p]; continue; }
+        if (c.kind != BUTTON && c.kind != KEY) { [self move:c to:p]; continue; }
         Control *other = [self controlAt:p];  // a thumb may roll from one button to the next
-        if (other && other != c && other.kind == BUTTON && !other.touch) { other.touch = c.touch; c.touch = nil; break; }
+        if (other && other != c && (other.kind == BUTTON || other.kind == KEY) && !other.touch) {
+            if (c.kind == KEY) [self releaseKey:c];
+            other.touch = c.touch;
+            if (other.kind == KEY) [self pressKey:other];
+            c.touch = nil;
+            break;
+        }
     }
     [self update];
 }
@@ -439,6 +517,19 @@ static bool shown(void) { return !keyboard && [SAVED boolForKey:place()]; }
     for (Control *c in self.controls) {
         if (!c.touch || ![touches containsObject:c.touch]) continue;
         c.ended = c.touch.timestamp;
+        if (c.kind == KEY) {
+            c.touch = nil;
+            double began = c.began, left = began + .1 - CACurrentMediaTime();
+            c.linger = left > 0;
+            if (c.linger) dispatch_after(dispatch_time(DISPATCH_TIME_NOW, left * NSEC_PER_SEC), dispatch_get_main_queue(), ^{
+                if (!c.linger || c.began != began) return;
+                c.linger = false;
+                [self releaseKey:c];
+                [self update];
+            });
+            else [self releaseKey:c];
+            continue;
+        }
         c.touch = nil;
         // Games look at the controller once per frame, and slow ones miss a quick tap: a press lasts at least this long.
         double began = c.began, left = began + .1 - CACurrentMediaTime();
@@ -520,6 +611,7 @@ EX void controls_composition(int state) {
 EX void controls_keyboard(bool open) {
     if (keyboard == open) return;
     keyboard = open;
+    if (open) keyboardOverlay = false;
     [view rebuild];
 }
 // Main thread. A game has started (show: puts its window on the screen or away), another state was reached, or the game has ended (NULL).

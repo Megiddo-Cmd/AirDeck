@@ -75,6 +75,30 @@ static UIView *logo(CGFloat size) {
     v.contentMode = UIViewContentModeScaleAspectFit;
     return sized(v, size, size);
 }
+static UIView *gamePlaceholderCard(UIColor *fill) {
+    UIView *tile = [UIView new];
+    tile.backgroundColor = fill;
+    tile.layer.cornerRadius = 13;
+    tile.layer.borderWidth = 1;
+    tile.layer.borderColor = [UIColor colorWithWhite:1 alpha:.16].CGColor;
+    tile.clipsToBounds = YES;
+    UIImageView *glyph = symbol(@"gamecontroller.fill", 26, [UIColor colorWithWhite:1 alpha:.24]);
+    UIView *longBar = [UIView new], *shortBar = [UIView new];
+    longBar.backgroundColor = shortBar.backgroundColor = [UIColor colorWithWhite:1 alpha:.18];
+    longBar.layer.cornerRadius = shortBar.layer.cornerRadius = 2;
+    glyph.translatesAutoresizingMaskIntoConstraints = NO;
+    longBar.translatesAutoresizingMaskIntoConstraints = NO;
+    shortBar.translatesAutoresizingMaskIntoConstraints = NO;
+    [tile addSubview:glyph]; [tile addSubview:longBar]; [tile addSubview:shortBar];
+    [NSLayoutConstraint activateConstraints:@[
+        [glyph.centerXAnchor constraintEqualToAnchor:tile.centerXAnchor], [glyph.centerYAnchor constraintEqualToAnchor:tile.centerYAnchor constant:-5],
+        [longBar.leadingAnchor constraintEqualToAnchor:tile.leadingAnchor constant:12], [longBar.bottomAnchor constraintEqualToAnchor:tile.bottomAnchor constant:-12],
+        [longBar.widthAnchor constraintEqualToAnchor:tile.widthAnchor multiplier:.38], [longBar.heightAnchor constraintEqualToConstant:4],
+        [shortBar.leadingAnchor constraintEqualToAnchor:longBar.trailingAnchor constant:6], [shortBar.centerYAnchor constraintEqualToAnchor:longBar.centerYAnchor],
+        [shortBar.widthAnchor constraintEqualToAnchor:tile.widthAnchor multiplier:.18], [shortBar.heightAnchor constraintEqualToConstant:4],
+    ]];
+    return tile;
+}
 // Rows on one surface, with a line between them
 static UIView *card(NSArray<UIView *> *rows) {
     UIStackView *s = stack(UILayoutConstraintAxisVertical, 0, @[]);
@@ -113,7 +137,10 @@ static UISwitch *toggle(NSString *key) {
     UISwitch *s = [UISwitch new];
     s.on = [SAVED boolForKey:key]; s.onTintColor = BLUE;
     __weak UISwitch *me = s;
-    [s addAction:[UIAction actionWithHandler:^(UIAction *a) { [SAVED setBool:me.on forKey:key]; }] forControlEvents:UIControlEventValueChanged];
+    [s addAction:[UIAction actionWithHandler:^(UIAction *a) {
+        [SAVED setBool:me.on forKey:key];
+        if ([key isEqualToString:@"controlsInSteam"]) [NSNotificationCenter.defaultCenter postNotificationName:@"AirDeckControlsVisibilityChanged" object:nil];
+    }] forControlEvents:UIControlEventValueChanged];
     return s;
 }
 static UIButton *menu(NSArray<UIMenuElement *> *children) {
@@ -154,8 +181,7 @@ static UIButton *pick(NSString *key, NSArray<NSString *> *names, NSArray<NSNumbe
 
 typedef enum { STEAM, PAIR, VPN, STIKDEBUG, HOME } Page;
 static NSArray<NSString *> *const FRONTEND_TABS = @[
-    @"steam", @"games", @"components", @"setup", @"input", @"frozen", @"downloads", @"updates", @"stores", @"recomps", @"soundtracks",
-    @"storage", @"sync", @"decky", @"boot-movies", @"npu", @"companions", @"vr", @"nexus", @"android-apps", @"agent",
+    @"steam", @"games", @"desktop", @"components", @"setup",
 ];
 
 @interface Setup : UIViewController
@@ -246,6 +272,7 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
         [self.bottom.widthAnchor constraintLessThanOrEqualToConstant:520], wide,
         [splash.centerXAnchor constraintEqualToAnchor:self.view.centerXAnchor], [splash.centerYAnchor constraintEqualToAnchor:self.view.centerYAnchor]]];
     [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(again) name:UIApplicationDidBecomeActiveNotification object:nil];
+    [NSNotificationCenter.defaultCenter addObserver:self selector:@selector(again) name:@"AirDeckLocalVPNReturned" object:nil];
     [self wait];
     [self refresh];
     if (valve_here() && !windows_here()) [self download];  // a new version of the app
@@ -266,7 +293,14 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
     unlock_look(^(int outcome) {
         self.looking = false;
         self.vpn = outcome == UNLOCK_DONE;
-        if (self.vpn == 1) [SAVED setBool:YES forKey:@"setUp"];
+        if (self.vpn == 1) {
+            [SAVED setBool:YES forKey:@"setUp"];
+            id preference = [SAVED objectForKey:@"autoJITOnLoopback"];
+            if ([self own] && unlock_paired() && (!preference || [preference boolValue]) && !shell_unlocked()) {
+                self.problem = nil;
+                [self ask];
+            }
+        }
         if (outcome == UNLOCK_NOT_PAIRED) { unlock_forget(); self.problem = NOT_PAIRED; }
         [self refresh];
     });
@@ -399,7 +433,7 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
     [self.bottom addArrangedSubview:[self link:@"Use StikDebug instead" does:^{ [self useOwn:false]; }]];
 }
 - (void)drawVPN:(bool)app profile:(bool)profile {
-    [self head:2 picture:@"arrow.trianglehead.2.clockwise.rotate.90" title:@"Turn on the VPN" why:@"iOS takes the unlock only from outside the iPhone. A free VPN app leads there and straight back. The rest of your traffic goes its usual way."];
+    [self head:2 picture:@"arrow.trianglehead.2.clockwise.rotate.90" title:@"Turn on the VPN" why:@"iOS takes the unlock only from outside the iPhone. LocalDevVPN Loopback or Clash Mi can return here; AirDeck uses your saved pairing when its loopback is reachable."];
     [self add:card(@[step(1, @"Install Clash Mi", @"Free, from the App Store", app),
                      step(2, @"Add the AirDeck profile", @"In Clash Mi, tap ✓ at the top right to save it", app && profile),
                      step(3, @"Select AirDeck.yaml and connect", @"Allow the VPN, then come back here", false)]) space:12];
@@ -410,6 +444,7 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
     }]];
     [self.bottom addArrangedSubview:app && profile ? [self link:@"Add the profile again" does:^{ [self addProfile]; }]
                                                    : [self link:@"Use StikDebug instead" does:^{ [self useOwn:false]; }]];
+    [self.bottom addArrangedSubview:[self link:@"Connect LocalDevVPN Loopback" does:^{ [self connectLocalDevVPN]; }]];
 }
 - (void)drawStikDebug {
     [self head:1 picture:@"lock.open" title:@"Install StikDebug" why:@"iOS lets Steam run only if something unlocks AirDeck. StikDebug, a free app, does it at every start."];
@@ -436,22 +471,17 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
     else [UIView transitionWithView:self.scroll duration:.24 options:UIViewAnimationOptionTransitionCrossDissolve | UIViewAnimationOptionAllowAnimatedContent animations:change completion:nil];
 }
 - (UIView *)tabNavigation {
-    static NSDictionary<NSString *, NSArray<NSString *> *> *tabs;
-    if (!tabs) tabs = @{
+    NSDictionary<NSString *, NSArray<NSString *> *> *tabs = @{
         @"steam": @[@"Steam", @"gamecontroller.fill"], @"games": @[@"Games", @"gamecontroller.fill"],
-        @"frozen": @[@"Frozen", @"snowflake"], @"downloads": @[@"Downloads", @"arrow.down.circle"], @"setup": @[@"Setup", @"gearshape"],
-        @"input": @[@"Input", @"gamecontroller"],
-        @"updates": @[@"Updates", @"arrow.clockwise"], @"stores": @[@"Stores", @"bag"], @"recomps": @[@"Recomps", @"sparkles"],
-        @"soundtracks": @[@"Soundtracks", @"music.note"], @"components": @[@"Components", @"shippingbox"], @"storage": @[@"Storage", @"internaldrive"],
-        @"sync": @[@"Sync", @"arrow.triangle.2.circlepath"], @"decky": @[@"Decky", @"puzzlepiece.extension"], @"boot-movies": @[@"Boot movies", @"film"],
-        @"npu": @[@"NPU", @"cpu"], @"companions": @[@"Companions", @"rectangle.on.rectangle"], @"vr": @[@"VR & tracking", @"viewfinder"], @"nexus": @[@"Nexus", @"person.3"],
-        @"android-apps": @[@"Android apps", @"apps.iphone"], @"agent": @[@"Agent", @"bubble.left.and.bubble.right"],
+        @"desktop": @[@"Desktop", @"desktopcomputer"], @"components": @[@"Components", @"shippingbox"],
+        @"setup": @[@"Setup", @"gearshape"],
     };
+    BOOL sideBySide = self.view.bounds.size.width >= 700;
     UIScrollView *scroll = [UIScrollView new];
     scroll.showsHorizontalScrollIndicator = NO;
     scroll.showsVerticalScrollIndicator = NO;
     scroll.alwaysBounceVertical = YES;
-    UIStackView *items = stack(UILayoutConstraintAxisVertical, 6, @[]);
+    UIStackView *items = stack(UILayoutConstraintAxisVertical, sideBySide ? 4 : 6, @[]);
     items.alignment = UIStackViewAlignmentFill;
     items.translatesAutoresizingMaskIntoConstraints = NO;
     [scroll addSubview:items];
@@ -469,13 +499,14 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
         UIButtonConfiguration *look = UIButtonConfiguration.tintedButtonConfiguration;
         look.title = definition[0];
         look.image = [UIImage systemImageNamed:definition[1]];
-        look.imagePlacement = NSDirectionalRectEdgeTop;
-        look.imagePadding = 5;
+        look.imagePlacement = sideBySide ? NSDirectionalRectEdgeLeading : NSDirectionalRectEdgeTop;
+        look.imagePadding = sideBySide ? 10 : 5;
         look.cornerStyle = UIButtonConfigurationCornerStyleFixed;
-        look.contentInsets = NSDirectionalEdgeInsetsMake(7, 2, 7, 2);
+        look.contentInsets = sideBySide ? NSDirectionalEdgeInsetsMake(8, 10, 8, 6) : NSDirectionalEdgeInsetsMake(7, 2, 7, 2);
         look.baseBackgroundColor = active ? rgb(0x152A43) : UIColor.clearColor;
         look.baseForegroundColor = active ? BLUE : SOFT;
         UIButton *button = [UIButton buttonWithConfiguration:look primaryAction:nil];
+        button.contentHorizontalAlignment = sideBySide ? UIControlContentHorizontalAlignmentLeading : UIControlContentHorizontalAlignmentCenter;
         pressMotion(button);
         NSString *chosen = [key copy];
         [button addAction:[UIAction actionWithHandler:^(UIAction *action) { [self chooseTab:chosen]; }]
@@ -488,6 +519,12 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
 }
 - (void)drawSelectedTab {
     NSString *tab = self.selectedTab ?: @"steam";
+    if ([tab isEqualToString:@"desktop"]) {
+        [self add:[self homeSection:@"Desktop" rows:@[
+            row(symbol(@"desktopcomputer", 20, BLUE), @"Standalone desktop mode is not available", @"The iOS build does not expose a separate Linux desktop. Steam and games remain available through Valve's client.", nil)
+        ]] space:12];
+        return;
+    }
     if ([tab isEqualToString:@"games"]) {
         NSMutableArray<UIView *> *rows = [NSMutableArray new];
         [rows addObject:row(symbol(@"books.vertical.fill", 20, BLUE), @"Steam library", @"Browse your collection in Steam. Games run locally through the iOS-compatible runtime.", nil)];
@@ -513,6 +550,7 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
             row(nil, @"Unlock method", @"AirDeck or StikDebug", menu(@[[UIAction actionWithTitle:@"AirDeck" image:nil identifier:nil handler:^(UIAction *a) { [self useOwn:true]; }], [UIAction actionWithTitle:@"StikDebug" image:nil identifier:nil handler:^(UIAction *a) { [self useOwn:false]; }]])),
             row(nil, @"Control size", nil, pick(@"controlsSize", @[@"Small", @"Medium", @"Large"], @[@.85, @1, @1.15])),
             row(nil, @"Control visibility", nil, pick(@"controlsAlpha", @[@"Faint", @"Medium", @"Strong"], @[@.35, @.6, @.9])),
+            row(nil, @"Show gamepad overlay in Steam", @"Keep the app's touch controls available in Steam.", toggle(@"controlsInSteam")),
             row(nil, @"Controller stick dead zone", @"Reduce drift near the center", pick(@"controlsDeadZone", @[@"Off", @"5%", @"10%", @"15%"], @[@0, @.05, @.10, @.15])),
             row(nil, @"Controller gyro aiming", @"Use exposed motion sensors as the right stick while it is centered", toggle(@"controllerGyroAim")),
             row(nil, @"Right trackpad instead of stick", nil, toggle(@"controlsTrackpad")),
@@ -520,6 +558,7 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
             row(nil, @"Vibrate when touched", nil, toggle(@"controlsTap")),
             row(nil, @"Controller rumble", nil, toggle(@"controlsRumble")),
         ]];
+        if ([self own]) [rows insertObject:row(nil, @"Auto-JIT with loopback", @"Use the saved pairing as soon as AirDeck's loopback responds.", toggle(@"autoJITOnLoopback")) atIndex:1];
         if ([tab isEqualToString:@"setup"]) {
             NSMutableArray<UIMenuElement *> *colors = [NSMutableArray new];
             NSArray<NSString *> *names = @[@"Steam blue", @"Violet", @"Green", @"Amber"];
@@ -607,9 +646,10 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
 
     CGFloat screenWidth = MAX(1, self.view.bounds.size.width);
     CGFloat screenHeight = MAX(1, self.view.bounds.size.height);
-    CGFloat sidebarWidth = MAX(74, MIN(150, screenWidth * .12));
-    CGFloat markSize = MAX(32, MIN(46, sidebarWidth * .38));
-    CGFloat resumeHeight = MAX(78, MIN(108, screenHeight * .15));
+    BOOL tablet = screenWidth >= 700;
+    CGFloat sidebarWidth = tablet ? MAX(132, MIN(196, screenWidth * .15)) : MAX(74, MIN(126, screenWidth * .17));
+    CGFloat markSize = MAX(32, MIN(48, sidebarWidth * .34));
+    CGFloat resumeHeight = MAX(78, MIN(108, screenHeight * .13));
 
     UIView *launcher = [UIView new];
     launcher.backgroundColor = BACK;
@@ -690,6 +730,28 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
         [hero.bottomAnchor constraintEqualToAnchor:launcher.bottomAnchor],
     ]];
 
+    CGFloat heroWidth = MAX(1, screenWidth - sidebarWidth);
+    NSArray<NSArray<NSNumber *> *> *mosaic = @[
+        @[@.03, @.06, @.19, @.18, @(-.035), @(0x62676F)], @[@.26, @.02, @.17, @.20, @.025, @(0x555A62)],
+        @[@.47, @.08, @.20, @.17, @(-.02), @(0x6A6F76)], @[@.72, @.03, @.22, @.19, @.03, @(0x4F545B)],
+        @[@.08, @.31, @.18, @.19, @.025, @(0x575C63)], @[@.31, @.29, @.21, @.18, @(-.03), @(0x686D74)],
+        @[@.56, @.34, @.20, @.19, @.02, @(0x51565D)], @[@.80, @.29, @.17, @.20, @(-.025), @(0x60656D)],
+        @[@.17, @.56, @.19, @.17, @(-.02), @(0x565B62)], @[@.45, @.59, @.18, @.16, @.03, @(0x686D74)],
+        @[@.70, @.56, @.20, @.18, @(-.02), @(0x52575E)],
+    ];
+    for (NSArray<NSNumber *> *spec in mosaic) {
+        UIView *tile = gamePlaceholderCard(rgb(spec[5].intValue));
+        tile.translatesAutoresizingMaskIntoConstraints = NO;
+        tile.transform = CGAffineTransformMakeRotation(spec[4].floatValue);
+        [hero addSubview:tile];
+        [NSLayoutConstraint activateConstraints:@[
+            [tile.leadingAnchor constraintEqualToAnchor:hero.leadingAnchor constant:heroWidth * spec[0].floatValue],
+            [tile.topAnchor constraintEqualToAnchor:hero.topAnchor constant:screenHeight * spec[1].floatValue],
+            [tile.widthAnchor constraintEqualToConstant:heroWidth * spec[2].floatValue],
+            [tile.heightAnchor constraintEqualToConstant:screenHeight * spec[3].floatValue],
+        ]];
+    }
+
     UIView *shade = [UIView new];
     shade.backgroundColor = [UIColor colorWithWhite:0 alpha:.34];
     [hero addSubview:shade];
@@ -699,7 +761,6 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
         [shade.topAnchor constraintEqualToAnchor:hero.topAnchor], [shade.bottomAnchor constraintEqualToAnchor:hero.bottomAnchor],
     ]];
 
-    CGFloat heroWidth = MAX(1, screenWidth - sidebarWidth);
     CGFloat edge = MAX(18, MIN(48, heroWidth * .052));
     CGFloat gearSize = MAX(48, MIN(60, heroWidth * .16));
     CGFloat playWidth = MAX(136, MIN(236, heroWidth - 2 * edge - gearSize - 12));
@@ -720,7 +781,11 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
     playLook.cornerStyle = UIButtonConfigurationCornerStyleFixed;
     UIButton *play = [UIButton buttonWithConfiguration:playLook primaryAction:nil];
     [play addAction:[UIAction actionWithHandler:^(UIAction *action) {
-        if (off) open_page(@"clashmi://connect");
+        if (off) {
+            if (can_open(@"localdevvpn://")) [self connectLocalDevVPN];
+            else if (can_open(@"clashmi://")) open_page(@"clashmi://connect");
+            else [self connectLocalDevVPN];
+        }
         else { self.problem = nil; [self go:true]; [self ask]; }
     }] forControlEvents:UIControlEventTouchUpInside];
     pressMotion(play);
@@ -812,13 +877,24 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
 }
 - (void)reset:(bool)steam {
     unlock_forget();
-    for (NSString *key in @[@"setUp", @"vpnProfile", @"unlockItself", @"startAtOnce"]) [SAVED removeObjectForKey:key];
+    for (NSString *key in @[@"setUp", @"vpnProfile", @"unlockItself", @"startAtOnce", @"autoJITOnLoopback"]) [SAVED removeObjectForKey:key];
     if (steam) valve_forget();
     self.vpn = -1;
     self.problem = nil;
     [self refresh];
 }
 - (void)addProfile { [SAVED setBool:YES forKey:@"vpnProfile"]; open_page(VPN_PROFILE); }
+- (void)connectLocalDevVPN {
+    if (!can_open(@"localdevvpn://")) {
+        self.problem = @"Install LocalDevVPN, then tap this again. AirDeck will return here and use your saved pairing when loopback is reachable.";
+        self.drawn = nil;
+        [self refresh];
+        return;
+    }
+    self.problem = nil;
+    [self refresh];
+    open_page(@"localdevvpn://enable?scheme=airdeck");
+}
 - (void)pair {
     pair_begin(^{ open_page(@"App-prefs:"); }, ^(NSString *problem) {
         self.problem = problem;
@@ -931,10 +1007,15 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
 @end
 @implementation Shell
 - (BOOL)application:(UIApplication *)a didFinishLaunchingWithOptions:(NSDictionary *)o {
-    [SAVED registerDefaults:@{@"controlsInGames": @YES, @"controlsInSteam": @NO, @"controlsSize": @1, @"controlsAlpha": @.6, @"controlsDeadZone": @.08, @"controlsTap": @YES, @"controlsRumble": @YES}];
+    [SAVED registerDefaults:@{@"controlsInGames": @YES, @"controlsInSteam": @NO, @"controlsSize": @1, @"controlsAlpha": @.6, @"controlsDeadZone": @.08, @"controlsTap": @YES, @"controlsRumble": @YES, @"autoJITOnLoopback": @YES}];
     self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
     self.window.rootViewController = [Setup new];
     [self.window makeKeyAndVisible];
+    return YES;
+}
+- (BOOL)application:(UIApplication *)application openURL:(NSURL *)url options:(NSDictionary<UIApplicationOpenURLOptionsKey,id> *)options {
+    if (![url.scheme isEqualToString:@"airdeck"]) return NO;
+    [NSNotificationCenter.defaultCenter postNotificationName:@"AirDeckLocalVPNReturned" object:nil];
     return YES;
 }
 @end

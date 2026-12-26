@@ -13,11 +13,12 @@
 <key>CFBundleSupportedPlatforms</key><array><string>iPhoneOS</string></array>
 <key>UIDeviceFamily</key><array><integer>1</integer><integer>2</integer></array>
 <key>UIRequiredDeviceCapabilities</key><array><string>arm64</string></array>
+<key>CFBundleURLTypes</key><array><dict><key>CFBundleURLName</key><string>com.droiddeck.ios.localvpn</string><key>CFBundleURLSchemes</key><array><string>airdeck</string></array></dict></array>
 <key>UILaunchScreen</key><dict/>
 <key>UISupportedInterfaceOrientations</key><array><string>UIInterfaceOrientationLandscapeRight</string><string>UIInterfaceOrientationLandscapeLeft</string><string>UIInterfaceOrientationPortrait</string></array>
 <key>UIRequiresFullScreen</key><true/>
 <key>UIStatusBarHidden</key><true/>
-<key>LSApplicationQueriesSchemes</key><array><string>stikdebug</string><string>clashmi</string></array>
+<key>LSApplicationQueriesSchemes</key><array><string>stikdebug</string><string>clashmi</string><string>localdevvpn</string></array>
 <key>NSAppTransportSecurity</key><dict><key>NSAllowsLocalNetworking</key><true/></dict>
 <key>NSLocalNetworkUsageDescription</key><string>AirDeck pairs with this iPhone to unlock itself, and Steam looks for other Steam devices on this network.</string>
 <key>NSBonjourServices</key><array><string>_remotepairing-pairable-host._tcp</string></array>

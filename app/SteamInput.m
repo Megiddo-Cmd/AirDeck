@@ -177,6 +177,13 @@ EX int steam_input_pad(int number, uint8_t *report) {
     return is;
 }
 
+// Keys from AirDeck's on-screen keyboard: send Windows virtual-key transitions to the running game.
+EX void controls_game_key(int vk, bool down) {
+    if (down && !controls_to_game()) return;
+    typeof(game_key) *key = GAME(game_key);
+    if (key) key(vk, down);
+}
+
 // Key presses, one event for every press; Steam sends none for letting go.
 @interface KeyPress : NSObject { @public uint16_t key; bool down; NSString *text; }
 @end
