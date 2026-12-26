@@ -495,14 +495,13 @@ static UIView *airdeck_steam_grid(NSArray<NSDictionary *> *games, NSString *sear
     [self wait];
     [self refresh];
     if (valve_here() && !windows_here()) [self download];  // a new version of the app
-    else if (self.starting && !shell_unlocked()) [self ask];
 }
-// Steam starts as soon as something has unlocked the app, which on a development phone can be the computer.
+// Nothing starts on its own: the dashboard waits for the user to press Play.
+// The timer only watches the VPN state so the readiness row stays current.
 - (void)wait {
     __block int turn = 0;
     self.watch = [NSTimer scheduledTimerWithTimeInterval:.25 repeats:YES block:^(NSTimer *t) {
-        if (shell_unlocked() && valve_here() && windows_here()) [self start];
-        else if (++turn % 8 == 0) [self look];
+        if (++turn % 8 == 0) [self look];
     }];
 }
 // Whether the VPN is on, as long as that matters here
@@ -514,11 +513,8 @@ static UIView *airdeck_steam_grid(NSArray<NSDictionary *> *games, NSString *sear
         self.vpn = outcome == UNLOCK_DONE;
         if (self.vpn == 1) {
             [SAVED setBool:YES forKey:@"setUp"];
-            id preference = [SAVED objectForKey:@"autoJITOnLoopback"];
-            if ([self own] && unlock_paired() && (!preference || [preference boolValue]) && !shell_unlocked()) {
-                self.problem = nil;
-                [self ask];
-            }
+            // VPN on: just mark ready. Unlocking/starting happens only when the
+            // user presses Play (see the Play button), never automatically.
         }
         if (outcome == UNLOCK_NOT_PAIRED) { unlock_forget(); self.problem = NOT_PAIRED; }
         [self refresh];
@@ -875,7 +871,7 @@ static UIView *airdeck_steam_grid(NSArray<NSDictionary *> *games, NSString *sear
     }
     if ([tab isEqualToString:@"setup"] || [tab isEqualToString:@"input"]) {
         NSMutableArray<UIView *> *rows = [NSMutableArray arrayWithArray:@[
-            row(nil, @"Start Steam when the app opens", @"Launch directly into your library", toggle(@"startAtOnce")),
+            // (Auto-start toggle removed: Steam only starts when Play is pressed.)
             row(nil, @"Unlock method", @"AirDeck or StikDebug", menu(@[[UIAction actionWithTitle:@"AirDeck" image:nil identifier:nil handler:^(UIAction *a) { [self useOwn:true]; }], [UIAction actionWithTitle:@"StikDebug" image:nil identifier:nil handler:^(UIAction *a) { [self useOwn:false]; }]])),
             row(nil, @"Control size", nil, pick(@"controlsSize", @[@"Small", @"Medium", @"Large"], @[@.85, @1, @1.15])),
             row(nil, @"Control visibility", nil, pick(@"controlsAlpha", @[@"Faint", @"Medium", @"Strong"], @[@.35, @.6, @.9])),
