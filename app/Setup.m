@@ -320,15 +320,25 @@ static void airdeck_load_cover(UIImageView *view, NSString *appid, NSString *slo
     NSString *cache = airdeck_cover_cache(appid, slot);
     UIImage *img = [UIImage imageWithContentsOfFile:cache];
     if (img) { view.image = img; return; }
-    void (^fetch)(BOOL) = ^(BOOL akamai) {
-        [[NSURLSession.sharedSession dataTaskWithURL:[NSURL URLWithString:airdeck_cover_url(appid, slot, akamai)] completionHandler:^(NSData *data, NSURLResponse *resp, NSError *e) {
-            if (e || !data.length || ((NSHTTPURLResponse *)resp).statusCode != 200) { if (!akamai) fetch(YES); return; }
-            [data writeToFile:cache atomically:YES];
-            UIImage *i = [UIImage imageWithData:data];
-            if (i) dispatch_async(dispatch_get_main_queue(), ^{ view.image = i; });
-        }] resume];
+    // No self-referential block: fetch is only valid once copied to the heap, so a block
+    // calling itself during its own initialization dereferences an uncopied stack block
+    // and crashes. Try the Cloudflare CDN, then fall back to Akamai explicitly.
+    void (^download)(NSURL *, void (^)(NSData *, NSURLResponse *, NSError *)) = ^(NSURL *url, void (^done)(NSData *, NSURLResponse *, NSError *)) {
+        [[NSURLSession.sharedSession dataTaskWithURL:url completionHandler:done] resume];
     };
-    fetch(NO);
+    __weak UIImageView *weakView = view;
+    void (^got)(NSData *, NSURLResponse *, NSError *) = ^(NSData *data, NSURLResponse *resp, NSError *e) {
+        if (e || !data.length || ((NSHTTPURLResponse *)resp).statusCode != 200) return;
+        [data writeToFile:cache atomically:YES];
+        UIImage *i = [UIImage imageWithData:data];
+        if (i) dispatch_async(dispatch_get_main_queue(), ^{ if (weakView) weakView.image = i; });
+    };
+    __block void (^tryAkamai)(NSData *, NSURLResponse *, NSError *) = ^(NSData *data, NSURLResponse *resp, NSError *e) { got(data, resp, e); };
+    void (^tryCloudflare)(NSData *, NSURLResponse *, NSError *) = ^(NSData *data, NSURLResponse *resp, NSError *e) {
+        if (e || !data.length || ((NSHTTPURLResponse *)resp).statusCode != 200) download([NSURL URLWithString:airdeck_cover_url(appid, slot, YES)], tryAkamai);
+        else got(data, resp, e);
+    };
+    download([NSURL URLWithString:airdeck_cover_url(appid, slot, NO)], tryCloudflare);
 }
 static long long airdeck_folder_size(NSString *path) {
     long long total = 0;
