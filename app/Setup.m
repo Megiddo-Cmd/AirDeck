@@ -1034,7 +1034,11 @@ static UIView *airdeck_steam_grid(NSArray<NSDictionary *> *games, NSString *sear
     launcher.translatesAutoresizingMaskIntoConstraints = NO;
     [self add:launcher space:0];
     [launcher.widthAnchor constraintEqualToAnchor:self.content.widthAnchor].active = YES;
-    [launcher.heightAnchor constraintEqualToAnchor:self.scroll.frameLayoutGuide.heightAnchor constant:-32].active = YES;
+    // Fixed to the actual view height. Anchoring to scroll.frameLayoutGuide made the
+    // height depend on the scroll view's own (initially zero) frame, collapsing the
+    // whole dashboard into a thin strip at the top of the screen.
+    CGFloat launcherHeight = MAX(320, screenHeight - 32);
+    [launcher.heightAnchor constraintEqualToConstant:launcherHeight].active = YES;
 
     UIView *sidebar = [UIView new];
     sidebar.backgroundColor = rgb(0x0C0E11);
