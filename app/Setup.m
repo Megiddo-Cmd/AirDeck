@@ -470,29 +470,33 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
     if (UIAccessibilityIsReduceMotionEnabled()) change();
     else [UIView transitionWithView:self.scroll duration:.24 options:UIViewAnimationOptionTransitionCrossDissolve | UIViewAnimationOptionAllowAnimatedContent animations:change completion:nil];
 }
-- (UIView *)tabNavigation {
+- (UIView *)tabNavigation:(BOOL)landscapeRail {
     NSDictionary<NSString *, NSArray<NSString *> *> *tabs = @{
         @"steam": @[@"Steam", @"gamecontroller.fill"], @"games": @[@"Games", @"gamecontroller.fill"],
         @"desktop": @[@"Desktop", @"desktopcomputer"], @"components": @[@"Components", @"shippingbox"],
         @"setup": @[@"Setup", @"gearshape"],
     };
-    BOOL sideBySide = self.view.bounds.size.width >= 700;
+    BOOL sideBySide = landscapeRail;
+    BOOL horizontal = !landscapeRail;
     UIScrollView *scroll = [UIScrollView new];
     scroll.showsHorizontalScrollIndicator = NO;
     scroll.showsVerticalScrollIndicator = NO;
-    scroll.alwaysBounceVertical = YES;
-    UIStackView *items = stack(UILayoutConstraintAxisVertical, sideBySide ? 4 : 6, @[]);
+    scroll.alwaysBounceVertical = !horizontal;
+    scroll.alwaysBounceHorizontal = horizontal;
+    UIStackView *items = stack(horizontal ? UILayoutConstraintAxisHorizontal : UILayoutConstraintAxisVertical, sideBySide ? 4 : 6, @[]);
     items.alignment = UIStackViewAlignmentFill;
     items.translatesAutoresizingMaskIntoConstraints = NO;
     [scroll addSubview:items];
-    [NSLayoutConstraint activateConstraints:@[
+    NSMutableArray<NSLayoutConstraint *> *layout = [NSMutableArray arrayWithArray:@[
         [items.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor],
         [items.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor],
         [items.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor],
         [items.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor],
-        [items.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor],
     ]];
-    CGFloat itemHeight = MAX(52, MIN(68, self.view.bounds.size.height * .085));
+    [layout addObject:horizontal ? [items.heightAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.heightAnchor]
+                              : [items.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor]];
+    [NSLayoutConstraint activateConstraints:layout];
+    CGFloat itemHeight = horizontal ? 56 : MAX(52, MIN(68, self.view.bounds.size.height * .085));
     for (NSString *key in FRONTEND_TABS) {
         NSArray<NSString *> *definition = tabs[key];
         BOOL active = [self.selectedTab isEqualToString:key];
@@ -508,6 +512,7 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
         UIButton *button = [UIButton buttonWithConfiguration:look primaryAction:nil];
         button.contentHorizontalAlignment = sideBySide ? UIControlContentHorizontalAlignmentLeading : UIControlContentHorizontalAlignmentCenter;
         pressMotion(button);
+        if (horizontal) [button.widthAnchor constraintGreaterThanOrEqualToConstant:72].active = YES;
         NSString *chosen = [key copy];
         [button addAction:[UIAction actionWithHandler:^(UIAction *action) { [self chooseTab:chosen]; }]
          forControlEvents:UIControlEventTouchUpInside];
@@ -646,10 +651,10 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
 
     CGFloat screenWidth = MAX(1, self.view.bounds.size.width);
     CGFloat screenHeight = MAX(1, self.view.bounds.size.height);
-    BOOL tablet = screenWidth >= 700;
-    CGFloat sidebarWidth = tablet ? MAX(132, MIN(196, screenWidth * .15)) : MAX(74, MIN(126, screenWidth * .17));
-    CGFloat markSize = MAX(32, MIN(48, sidebarWidth * .34));
-    CGFloat resumeHeight = MAX(78, MIN(108, screenHeight * .13));
+    BOOL landscapeRail = screenWidth > screenHeight && screenWidth >= 700;
+    CGFloat sidebarWidth = landscapeRail ? MAX(132, MIN(196, screenWidth * .15)) : screenWidth;
+    CGFloat markSize = landscapeRail ? MAX(32, MIN(48, sidebarWidth * .34)) : 38;
+    CGFloat resumeHeight = landscapeRail ? MAX(78, MIN(108, screenHeight * .13)) : 48;
 
     UIView *launcher = [UIView new];
     launcher.backgroundColor = BACK;
@@ -662,24 +667,42 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
     sidebar.backgroundColor = rgb(0x0C0E11);
     [launcher addSubview:sidebar];
     sidebar.translatesAutoresizingMaskIntoConstraints = NO;
-    [NSLayoutConstraint activateConstraints:@[
-        [sidebar.leadingAnchor constraintEqualToAnchor:launcher.leadingAnchor],
-        [sidebar.topAnchor constraintEqualToAnchor:launcher.topAnchor],
-        [sidebar.bottomAnchor constraintEqualToAnchor:launcher.bottomAnchor],
-        [sidebar.widthAnchor constraintEqualToConstant:sidebarWidth],
-    ]];
+    if (landscapeRail) {
+        [NSLayoutConstraint activateConstraints:@[
+            [sidebar.leadingAnchor constraintEqualToAnchor:launcher.leadingAnchor],
+            [sidebar.topAnchor constraintEqualToAnchor:launcher.topAnchor],
+            [sidebar.bottomAnchor constraintEqualToAnchor:launcher.bottomAnchor],
+            [sidebar.widthAnchor constraintEqualToConstant:sidebarWidth],
+        ]];
+    } else {
+        [NSLayoutConstraint activateConstraints:@[
+            [sidebar.leadingAnchor constraintEqualToAnchor:launcher.leadingAnchor],
+            [sidebar.trailingAnchor constraintEqualToAnchor:launcher.trailingAnchor],
+            [sidebar.topAnchor constraintEqualToAnchor:launcher.topAnchor],
+            [sidebar.heightAnchor constraintEqualToConstant:172],
+        ]];
+    }
 
     UIImageView *mark = (UIImageView *)logo(markSize);
     mark.translatesAutoresizingMaskIntoConstraints = NO;
     [sidebar addSubview:mark];
-    [NSLayoutConstraint activateConstraints:@[
-        [mark.topAnchor constraintEqualToAnchor:sidebar.topAnchor constant:14],
-        [mark.centerXAnchor constraintEqualToAnchor:sidebar.centerXAnchor],
-        [mark.widthAnchor constraintEqualToConstant:markSize],
-        [mark.heightAnchor constraintEqualToConstant:markSize],
-    ]];
+    if (landscapeRail) {
+        [NSLayoutConstraint activateConstraints:@[
+            [mark.topAnchor constraintEqualToAnchor:sidebar.topAnchor constant:14],
+            [mark.centerXAnchor constraintEqualToAnchor:sidebar.centerXAnchor],
+            [mark.widthAnchor constraintEqualToConstant:markSize],
+            [mark.heightAnchor constraintEqualToConstant:markSize],
+        ]];
+    } else {
+        [NSLayoutConstraint activateConstraints:@[
+            [mark.topAnchor constraintEqualToAnchor:sidebar.topAnchor constant:10],
+            [mark.leadingAnchor constraintEqualToAnchor:sidebar.leadingAnchor constant:16],
+            [mark.widthAnchor constraintEqualToConstant:markSize],
+            [mark.heightAnchor constraintEqualToConstant:markSize],
+        ]];
+    }
 
-    UIScrollView *navigation = (UIScrollView *)[self tabNavigation];
+    UIScrollView *navigation = (UIScrollView *)[self tabNavigation:landscapeRail];
     [sidebar addSubview:navigation];
     UIView *resume = [UIView new];
     resume.backgroundColor = rgb(0x123628);
@@ -707,15 +730,30 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
     [resume addSubview:resumeContents];
     resume.translatesAutoresizingMaskIntoConstraints = NO;
     navigation.translatesAutoresizingMaskIntoConstraints = NO;
+    if (landscapeRail) {
+        [NSLayoutConstraint activateConstraints:@[
+            [navigation.leadingAnchor constraintEqualToAnchor:sidebar.leadingAnchor constant:5],
+            [navigation.trailingAnchor constraintEqualToAnchor:sidebar.trailingAnchor constant:-5],
+            [navigation.topAnchor constraintEqualToAnchor:mark.bottomAnchor constant:12],
+            [navigation.bottomAnchor constraintEqualToAnchor:resume.topAnchor constant:-12],
+            [resume.leadingAnchor constraintEqualToAnchor:sidebar.leadingAnchor constant:10],
+            [resume.trailingAnchor constraintEqualToAnchor:sidebar.trailingAnchor constant:-10],
+            [resume.bottomAnchor constraintEqualToAnchor:sidebar.bottomAnchor constant:-10],
+            [resume.heightAnchor constraintEqualToConstant:resumeHeight],
+        ]];
+    } else {
+        [NSLayoutConstraint activateConstraints:@[
+            [navigation.leadingAnchor constraintEqualToAnchor:sidebar.leadingAnchor constant:8],
+            [navigation.trailingAnchor constraintEqualToAnchor:sidebar.trailingAnchor constant:-8],
+            [navigation.topAnchor constraintEqualToAnchor:mark.bottomAnchor constant:4],
+            [navigation.bottomAnchor constraintEqualToAnchor:resume.topAnchor constant:-4],
+            [resume.trailingAnchor constraintEqualToAnchor:sidebar.trailingAnchor constant:-12],
+            [resume.bottomAnchor constraintEqualToAnchor:sidebar.bottomAnchor constant:-6],
+            [resume.widthAnchor constraintEqualToConstant:116],
+            [resume.heightAnchor constraintEqualToConstant:resumeHeight],
+        ]];
+    }
     [NSLayoutConstraint activateConstraints:@[
-        [navigation.leadingAnchor constraintEqualToAnchor:sidebar.leadingAnchor constant:5],
-        [navigation.trailingAnchor constraintEqualToAnchor:sidebar.trailingAnchor constant:-5],
-        [navigation.topAnchor constraintEqualToAnchor:mark.bottomAnchor constant:12],
-        [navigation.bottomAnchor constraintEqualToAnchor:resume.topAnchor constant:-12],
-        [resume.leadingAnchor constraintEqualToAnchor:sidebar.leadingAnchor constant:10],
-        [resume.trailingAnchor constraintEqualToAnchor:sidebar.trailingAnchor constant:-10],
-        [resume.bottomAnchor constraintEqualToAnchor:sidebar.bottomAnchor constant:-10],
-        [resume.heightAnchor constraintEqualToConstant:resumeHeight],
         [resumeContents.centerXAnchor constraintEqualToAnchor:resume.centerXAnchor],
         [resumeContents.centerYAnchor constraintEqualToAnchor:resume.centerYAnchor],
     ]];
@@ -724,14 +762,24 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
     hero.backgroundColor = rgb(0x34383E);
     [launcher addSubview:hero];
     hero.translatesAutoresizingMaskIntoConstraints = NO;
-    [NSLayoutConstraint activateConstraints:@[
-        [hero.leadingAnchor constraintEqualToAnchor:sidebar.trailingAnchor],
-        [hero.trailingAnchor constraintEqualToAnchor:launcher.trailingAnchor],
-        [hero.topAnchor constraintEqualToAnchor:launcher.topAnchor],
-        [hero.bottomAnchor constraintEqualToAnchor:launcher.bottomAnchor],
-    ]];
+    if (landscapeRail) {
+        [NSLayoutConstraint activateConstraints:@[
+            [hero.leadingAnchor constraintEqualToAnchor:sidebar.trailingAnchor],
+            [hero.trailingAnchor constraintEqualToAnchor:launcher.trailingAnchor],
+            [hero.topAnchor constraintEqualToAnchor:launcher.topAnchor],
+            [hero.bottomAnchor constraintEqualToAnchor:launcher.bottomAnchor],
+        ]];
+    } else {
+        [NSLayoutConstraint activateConstraints:@[
+            [hero.leadingAnchor constraintEqualToAnchor:launcher.leadingAnchor],
+            [hero.trailingAnchor constraintEqualToAnchor:launcher.trailingAnchor],
+            [hero.topAnchor constraintEqualToAnchor:sidebar.bottomAnchor],
+            [hero.bottomAnchor constraintEqualToAnchor:launcher.bottomAnchor],
+        ]];
+    }
 
-    CGFloat heroWidth = MAX(1, screenWidth - sidebarWidth);
+    CGFloat heroWidth = MAX(1, landscapeRail ? screenWidth - sidebarWidth : screenWidth);
+    CGFloat heroHeight = MAX(1, screenHeight - 32 - (landscapeRail ? 0 : 172));
     NSArray<NSArray<NSNumber *> *> *mosaic = @[
         @[@.03, @.06, @.19, @.18, @(-.035), @(0x62676F)], @[@.26, @.02, @.17, @.20, @.025, @(0x555A62)],
         @[@.47, @.08, @.20, @.17, @(-.02), @(0x6A6F76)], @[@.72, @.03, @.22, @.19, @.03, @(0x4F545B)],
@@ -747,9 +795,9 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
         [hero addSubview:tile];
         [NSLayoutConstraint activateConstraints:@[
             [tile.leadingAnchor constraintEqualToAnchor:hero.leadingAnchor constant:heroWidth * spec[0].floatValue],
-            [tile.topAnchor constraintEqualToAnchor:hero.topAnchor constant:screenHeight * spec[1].floatValue],
+            [tile.topAnchor constraintEqualToAnchor:hero.topAnchor constant:heroHeight * spec[1].floatValue],
             [tile.widthAnchor constraintEqualToConstant:heroWidth * spec[2].floatValue],
-            [tile.heightAnchor constraintEqualToConstant:screenHeight * spec[3].floatValue],
+            [tile.heightAnchor constraintEqualToConstant:heroHeight * spec[3].floatValue],
         ]];
     }
 
@@ -765,7 +813,7 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
     CGFloat edge = MAX(18, MIN(48, heroWidth * .052));
     CGFloat gearSize = MAX(48, MIN(60, heroWidth * .16));
     CGFloat playWidth = MAX(136, MIN(236, heroWidth - 2 * edge - gearSize - 12));
-    CGFloat lowerInset = MAX(26, MIN(72, screenHeight * .09));
+    CGFloat lowerInset = MAX(26, MIN(72, heroHeight * .09));
     UILabel *title = text(@"Steam", MAX(34, MIN(64, heroWidth * .055)), UIFontWeightBold, UIColor.whiteColor);
     title.adjustsFontSizeToFitWidth = YES;
     title.minimumScaleFactor = .72;
