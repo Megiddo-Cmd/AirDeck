@@ -405,6 +405,7 @@ static UIView *airdeck_steam_grid(NSArray<NSDictionary *> *games, NSString *sear
 @property(nonatomic) UILabel *doing, *amount;  // what is being done while Steam starts, and how far the download is
 @property(nonatomic) UIProgressView *bar;
 @property(nonatomic) NSString *problem, *drawn, *copied, *selectedTab, *searchText;
+@property(nonatomic) NSInteger pageSwipeDir;  // PageSwipe.direction: last swipe step (+1/-1), 0 for taps
 @property(nonatomic) UIStackView *drawing;
 @property(nonatomic) NSTimer *watch;
 @property(nonatomic) int vpn;  // 1 on, 0 off, -1 not known yet
@@ -682,8 +683,41 @@ static UIView *airdeck_steam_grid(NSArray<NSDictionary *> *games, NSString *sear
         self.drawn = nil;
         [self refresh];
     };
-    if (UIAccessibilityIsReduceMotionEnabled()) change();
-    else [UIView transitionWithView:self.scroll duration:.24 options:UIViewAnimationOptionTransitionCrossDissolve | UIViewAnimationOptionAllowAnimatedContent animations:change completion:nil];
+    // DroidDeck FrontEndContent.Pane: a swipe-driven tab change slides horizontally
+    // (fadeIn 260ms delay 40 + slideIn 360ms, togetherWith fadeOut 160ms + slideOut 220ms),
+    // offset by width/8 in the swipe direction. A plain tap crossfades (fadeIn 300ms
+    // delay 80 + rise 420ms delay 80 by height/24, out fadeOut 170ms + rise height/40).
+    // UIKit equivalent: animate the scroll content's alpha + transform around the swap.
+    if (UIAccessibilityIsReduceMotionEnabled()) { change(); return; }
+    UIView *pane = self.scroll;
+    CGFloat w = MAX(1, pane.bounds.size.width), h = MAX(1, pane.bounds.size.height);
+    NSInteger dir = self.pageSwipeDir;
+    if (dir != 0) {
+        CGAffineTransform inFrom = CGAffineTransformMakeTranslation(w * dir / 8.0, 0);
+        CGAffineTransform outTo = CGAffineTransformMakeTranslation(-w * dir / 8.0, 0);
+        pane.transform = inFrom; pane.alpha = 0;
+        [UIView animateWithDuration:.36 delay:.04 options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState animations:^{
+            pane.transform = CGAffineTransformIdentity; pane.alpha = 1;
+        } completion:nil];
+        // The outgoing content is already replaced by refresh inside the swap below;
+        // fade it quickly first so the slide reads as two pages crossing.
+        [UIView animateWithDuration:.16 animations:^{ pane.alpha = .35; } completion:^(BOOL f) {
+            change();
+            pane.transform = inFrom; pane.alpha = 0;
+            [UIView animateWithDuration:.36 delay:.04 options:UIViewAnimationOptionAllowUserInteraction animations:^{
+                pane.transform = CGAffineTransformIdentity; pane.alpha = 1;
+            } completion:nil];
+        }];
+        (void)outTo;
+    } else {
+        [UIView animateWithDuration:.17 animations:^{ pane.alpha = 0; pane.transform = CGAffineTransformMakeTranslation(0, -h / 40.0); } completion:^(BOOL f) {
+            change();
+            pane.transform = CGAffineTransformMakeTranslation(0, h / 24.0); pane.alpha = 0;
+            [UIView animateWithDuration:.42 delay:.08 options:UIViewAnimationOptionAllowUserInteraction animations:^{
+                pane.transform = CGAffineTransformIdentity; pane.alpha = 1;
+            } completion:nil];
+        }];
+    }
 }
 - (UIButton *)tabPlaceMenu:(NSString *)key {  // TabsSettings: Bar / More / Hidden per tab
     NSMutableArray *acts = [NSMutableArray new];
@@ -717,7 +751,9 @@ static UIView *airdeck_steam_grid(NSArray<NSDictionary *> *games, NSString *sear
     if (at == NSNotFound) return;
     NSInteger next = at + (t.x < 0 ? 1 : -1);
     if (next < 0 || next >= (NSInteger)keys.count) return;
+    self.pageSwipeDir = t.x < 0 ? 1 : -1;  // left swipe -> next page slides in from the right
     [self chooseTab:keys[next]];
+    self.pageSwipeDir = 0;
 }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)t { return ![t.view isKindOfClass:UIControl.class]; }
 - (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)o { return YES; }
@@ -732,13 +768,20 @@ static UIView *airdeck_steam_grid(NSArray<NSDictionary *> *games, NSString *sear
     BOOL sideBySide = landscapeRail;
     BOOL horizontal = !landscapeRail;
     NSArray<NSString *> *bar = airdeck_bar_tabs(), *more = airdeck_more_tabs();
-    // LauncherTabLayout.usesDropdown + TabMenu.tabsAsMenu(width, count):
-    // count > 2 && width < 600 && width / count < 96 collapses the row into one chip.
+    // DroidDeck LauncherTabLayout.usesDropdown + TabMenu.tabsAsMenu, verbatim:
+    //   AUTO      -> automatic  = portrait || (width < 600 && width/count < 96)
+    //   PORTRAIT  -> portrait
+    //   LANDSCAPE -> landscape
+    //   DROPDOWN  -> always
+    //   TABS      -> never
+    // tabsAsMenu(width, count) = count > 2 && width < 600 && width/count < 96.
     NSString *layout = [SAVED stringForKey:@"launcherTabLayout"] ?: @"auto";
     CGFloat width = MAX(1, self.view.bounds.size.width);
     NSInteger count = bar.count;
-    BOOL automatic = horizontal || (count > 2 && width < 600 && width / MAX(count, 1) < 96);
+    BOOL asMenu = count > 2 && width < 600 && width / MAX(count, 1) < 96;
+    BOOL automatic = horizontal || asMenu;
     BOOL dropdown = count > 1 && ([layout isEqualToString:@"dropdown"] || ([layout isEqualToString:@"auto"] && automatic) ||
+        ([layout isEqualToString:@"portrait"] && horizontal) ||
         ([layout isEqualToString:@"landscape"] && landscapeRail));
     if (dropdown) {  // TabMenu chip naming the shown tab, opening the list
         NSString *key = [self.selectedTab isEqualToString:@"more"] ? @"steam" : (self.selectedTab ?: @"steam");
@@ -1025,7 +1068,11 @@ static UIView *airdeck_steam_grid(NSArray<NSDictionary *> *games, NSString *sear
     CGFloat screenWidth = MAX(1, self.view.bounds.size.width);
     CGFloat screenHeight = MAX(1, self.view.bounds.size.height);
     BOOL landscapeRail = screenWidth > screenHeight && screenWidth >= 700;
-    CGFloat sidebarWidth = landscapeRail ? MAX(132, MIN(196, screenWidth * .15)) : screenWidth;
+    // DroidDeck SideRail: width 92dp, or 64dp when icon-only (narrow screen or labels
+    // hidden). Original isNarrowScreen is a width-class check; here the rail is already
+    // landscape-only, so icon-only follows the same narrow-width threshold.
+    BOOL railIconOnly = screenWidth < 700 || ![SAVED boolForKey:@"railLabelsShown"] && [SAVED objectForKey:@"railLabelsShown"] != nil;
+    CGFloat sidebarWidth = landscapeRail ? (railIconOnly ? 64 : 92) : screenWidth;
     CGFloat markSize = landscapeRail ? MAX(32, MIN(48, sidebarWidth * .34)) : 38;
     CGFloat resumeHeight = landscapeRail ? MAX(78, MIN(108, screenHeight * .13)) : 48;
 
@@ -1161,36 +1208,83 @@ static UIView *airdeck_steam_grid(NSArray<NSDictionary *> *games, NSString *sear
     pageSwipe.delegate = self;
     [hero addGestureRecognizer:pageSwipe];
     NSArray<NSDictionary *> *steamGames = airdeck_steam_games();
-    NSArray<NSArray<NSNumber *> *> *mosaic = @[
-        @[@.03, @.06, @.19, @.18, @(-.035), @(0x62676F)], @[@.26, @.02, @.17, @.20, @.025, @(0x555A62)],
-        @[@.47, @.08, @.20, @.17, @(-.02), @(0x6A6F76)], @[@.72, @.03, @.22, @.19, @.03, @(0x4F545B)],
-        @[@.08, @.31, @.18, @.19, @.025, @(0x575C63)], @[@.31, @.29, @.21, @.18, @(-.03), @(0x686D74)],
-        @[@.56, @.34, @.20, @.19, @.02, @(0x51565D)], @[@.80, @.29, @.17, @.20, @(-.025), @(0x60656D)],
-        @[@.17, @.56, @.19, @.17, @(-.02), @(0x565B62)], @[@.45, @.59, @.18, @.16, @.03, @(0x686D74)],
-        @[@.70, @.56, @.20, @.18, @(-.02), @(0x52575E)],
-    ];
-    NSUInteger tileIndex = 0;
-    for (NSArray<NSNumber *> *spec in mosaic) {
-        UIView *tile = tileIndex < steamGames.count ? airdeck_game_card(steamGames[tileIndex++], YES) : gamePlaceholderCard(rgb(spec[5].intValue));
-        tile.translatesAutoresizingMaskIntoConstraints = NO;
-        tile.transform = CGAffineTransformMakeRotation(spec[4].floatValue);
-        [hero addSubview:tile];
+    // DroidDeck SteamHome.TiltedWall, as in the original: the whole wall is rotated
+    // -13 degrees, portrait capsules 112x168pt with a 14pt gap and 10pt corners, in
+    // columns that drift slowly (40s per run, 75s when the library is empty). Capsules
+    // cycle the library with the (c*5 + i*3) % count stride so neighbours differ.
+    // WallFade is a dark gradient scrim at the bottom (bottomWhenTall), stronger than
+    // a flat tint; here a vertical black gradient 0 -> .55 over the lower half.
+    {
+        CGFloat capW = 112, capH = 168, gap = 14;
+        CGFloat tilt = 13.0 * M_PI / 180.0, cosT = cos(tilt), sinT = sin(tilt);
+        CGFloat wallW = (heroWidth * cosT + heroHeight * sinT) * 1.1;
+        CGFloat wallH = MAX(heroHeight * 2.4, (heroWidth * sinT + heroHeight * cosT) * 1.1);
+        NSInteger columns = (NSInteger)((wallW + gap) / (capW + gap)) + 1;
+        NSInteger perRun = (NSInteger)((wallH + gap) / (capH + gap)) + 1;
+        UIView *wall = [UIView new];
+        wall.backgroundColor = rgb(0x34383E);
+        wall.translatesAutoresizingMaskIntoConstraints = NO;
+        wall.transform = CGAffineTransformMakeRotation(-tilt);
+        [hero addSubview:wall];
         [NSLayoutConstraint activateConstraints:@[
-            [tile.leadingAnchor constraintEqualToAnchor:hero.leadingAnchor constant:heroWidth * spec[0].floatValue],
-            [tile.topAnchor constraintEqualToAnchor:hero.topAnchor constant:heroHeight * spec[1].floatValue],
-            [tile.widthAnchor constraintEqualToConstant:heroWidth * spec[2].floatValue],
-            [tile.heightAnchor constraintEqualToConstant:heroHeight * spec[3].floatValue],
+            [wall.centerXAnchor constraintEqualToAnchor:hero.centerXAnchor],
+            [wall.centerYAnchor constraintEqualToAnchor:hero.centerYAnchor],
+            [wall.widthAnchor constraintEqualToConstant:wallW],
+            [wall.heightAnchor constraintEqualToConstant:wallH],
         ]];
+        NSInteger count = (NSInteger)steamGames.count;
+        for (NSInteger c = 0; c < columns; c++) {
+            UIView *column = [UIView new];
+            column.clipsToBounds = NO;
+            column.translatesAutoresizingMaskIntoConstraints = NO;
+            [wall addSubview:column];
+            [NSLayoutConstraint activateConstraints:@[
+                [column.leadingAnchor constraintEqualToAnchor:wall.leadingAnchor constant:c * (capW + gap)],
+                [column.topAnchor constraintEqualToAnchor:wall.topAnchor],
+                [column.widthAnchor constraintEqualToConstant:capW],
+                [column.heightAnchor constraintEqualToConstant:wallH],
+            ]];
+            for (NSInteger i = 0; i < perRun * 2; i++) {
+                NSInteger idx = count ? (c * 5 + i * 3) % count : -1;
+                UIView *tile = idx >= 0 ? airdeck_game_card(steamGames[idx], NO) : gamePlaceholderCard(rgb(0x555A62));
+                tile.translatesAutoresizingMaskIntoConstraints = NO;
+                [column addSubview:tile];
+                [NSLayoutConstraint activateConstraints:@[
+                    [tile.leadingAnchor constraintEqualToAnchor:column.leadingAnchor],
+                    [tile.topAnchor constraintEqualToAnchor:column.topAnchor constant:i * (capH + gap)],
+                    [tile.widthAnchor constraintEqualToConstant:capW],
+                    [tile.heightAnchor constraintEqualToConstant:capH],
+                ]];
+            }
+            // Slow drift: even columns rise, odd columns fall, one full run per period.
+            if (!UIAccessibilityIsReduceMotionEnabled()) {
+                CGFloat run = perRun * (capH + gap);
+                CABasicAnimation *drift = [CABasicAnimation animationWithKeyPath:@"transform.translation.y"];
+                drift.fromValue = c % 2 == 0 ? @0 : @(-run);
+                drift.toValue = c % 2 == 0 ? @(-run) : @0;
+                drift.duration = count ? 40 : 75;
+                drift.repeatCount = HUGE_VALF;
+                drift.timingFunction = [CAMediaTimingFunction functionWithName:kCAMediaTimingFunctionLinear];
+                [column.layer addAnimation:drift forKey:[NSString stringWithFormat:@"airdeck.wall.drift.%ld", (long)c]];
+            }
+        }
     }
 
     UIView *shade = [UIView new];
-    shade.backgroundColor = [UIColor colorWithWhite:0 alpha:.34];
+    shade.backgroundColor = UIColor.clearColor;
     [hero addSubview:shade];
     shade.translatesAutoresizingMaskIntoConstraints = NO;
     [NSLayoutConstraint activateConstraints:@[
         [shade.leadingAnchor constraintEqualToAnchor:hero.leadingAnchor], [shade.trailingAnchor constraintEqualToAnchor:hero.trailingAnchor],
         [shade.topAnchor constraintEqualToAnchor:hero.topAnchor], [shade.bottomAnchor constraintEqualToAnchor:hero.bottomAnchor],
     ]];
+    // WallFade scrim: transparent at top, darkening toward the bottom so the title,
+    // Play button and status row stay readable over the wall.
+    CAGradientLayer *fade = [CAGradientLayer layer];
+    fade.colors = @[(id)[UIColor clearColor].CGColor, (id)[UIColor colorWithWhite:0 alpha:.55].CGColor];
+    fade.locations = @[@.35, @1];
+    fade.frame = CGRectMake(0, 0, heroWidth, heroHeight);
+    [shade.layer addSublayer:fade];
 
     CGFloat edge = MAX(18, MIN(48, heroWidth * .052));
     CGFloat gearSize = MAX(48, MIN(60, heroWidth * .16));
