@@ -653,6 +653,7 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
 
     UIView *launcher = [UIView new];
     launcher.backgroundColor = BACK;
+    launcher.translatesAutoresizingMaskIntoConstraints = NO;
     [self add:launcher space:0];
     [launcher.widthAnchor constraintEqualToAnchor:self.content.widthAnchor].active = YES;
     [launcher.heightAnchor constraintEqualToAnchor:self.scroll.frameLayoutGuide.heightAnchor constant:-32].active = YES;
