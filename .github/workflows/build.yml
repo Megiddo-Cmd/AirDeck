@@ -6,6 +6,13 @@ on:
     paths-ignore: ["**.md", "tools/**", "site/**"]
   pull_request:
   workflow_dispatch:
+    inputs:
+      release_tag:
+        description: "Optional existing tag to build and publish (for example v0.3.7)"
+        required: false
+        type: string
+  release:
+    types: [published]
 permissions:
   contents: read
 concurrency:
@@ -17,12 +24,16 @@ jobs:
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@v7
+        with:
+          ref: ${{ inputs.release_tag || github.ref }}
       - run: rustup target add aarch64-apple-ios
       - name: Build
         env:
           BUILD_NUMBER: ${{ github.run_number }}
+          AIRDECK_RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release_tag || github.ref_name }}
+          IS_RELEASE: ${{ startsWith(github.ref, 'refs/tags/v') || github.event_name == 'release' || inputs.release_tag != '' }}
         run: |
-          case $GITHUB_REF in refs/tags/v*) export VERSION=${GITHUB_REF_NAME#v} ;; esac
+          if [[ "$IS_RELEASE" == "true" ]]; then export VERSION="${AIRDECK_RELEASE_TAG#v}"; fi
           bash build.sh
           cp build/DroidDeck.ipa build/AirDeck.ipa
       - uses: actions/upload-artifact@v7
@@ -31,7 +42,7 @@ jobs:
           path: build/AirDeck.ipa
           if-no-files-found: error
   release:
-    if: startsWith(github.ref, 'refs/tags/v')
+    if: startsWith(github.ref, 'refs/tags/v') || github.event_name == 'release' || (github.event_name == 'workflow_dispatch' && inputs.release_tag != '')
     needs: ipa
     runs-on: ubuntu-latest
     permissions:
@@ -46,6 +57,7 @@ jobs:
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ github.event.release.tag_name || inputs.release_tag || github.ref_name }}
         run: |
-          gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "AirDeck ${GITHUB_REF_NAME#v}" --generate-notes
-          gh release upload "$GITHUB_REF_NAME" AirDeck.ipa SHA256SUMS.txt --clobber
+          gh release view "$RELEASE_TAG" >/dev/null 2>&1 || gh release create "$RELEASE_TAG" --title "AirDeck ${RELEASE_TAG#v}" --generate-notes
+          gh release upload "$RELEASE_TAG" AirDeck.ipa SHA256SUMS.txt --clobber
