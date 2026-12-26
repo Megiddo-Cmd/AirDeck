@@ -211,6 +211,7 @@ typedef enum { BUTTON, STICK, CROSS, TRACKPAD, KEY } Kind;
 @property(nonatomic) Kind kind;
 @property(nonatomic) uint32_t low, high;
 @property(nonatomic) NSString *title;
+@property(nonatomic) NSString *layoutKey;
 @property(nonatomic) CGPoint at;
 @property(nonatomic) CGSize size;
 @property(nonatomic) bool right;  // which stick or trackpad
@@ -248,7 +249,7 @@ static bool shown(void) { return !keyboard && [SAVED boolForKey:place()]; }
     self.controls = [NSMutableArray new];
     self.toggle = [self button:@"gamecontroller.fill" title:nil action:@selector(flip)];
     self.toggle.accessibilityLabel = @"Show or hide on-screen gamepad controls";
-    self.toggle.accessibilityHint = @"Tap to toggle the touch controls. Open its options to adjust the overlay.";
+    self.toggle.accessibilityHint = @"Tap to toggle the touch controls. Open its options to edit and save their layout.";
     self.keyboardToggle = [self button:@"keyboard" title:@"Keys" action:@selector(flipKeyboard)];
     self.keyboardToggle.accessibilityLabel = @"Show keyboard overlay";
     self.keyboardToggle.accessibilityHint = @"Q, W, E, A, S, D, Z, X, C, Escape, Space, eight directions and shortcuts.";
@@ -307,21 +308,66 @@ static bool shown(void) { return !keyboard && [SAVED boolForKey:place()]; }
         UIAction *a = [UIAction actionWithTitle:title image:nil identifier:nil handler:^(UIAction *x) {
             bool enabled = ![SAVED boolForKey:key];
             [SAVED setBool:enabled forKey:key];
+            if ([key isEqualToString:@"controlsEditLayout"]) {
+                for (Control *c in self.controls) {
+                    c.touch = nil; c.linger = false; c.value = CGPointZero;
+                    [self releaseKey:c];
+                }
+                [self update];
+            }
             if ([key isEqualToString:@"controllerGyroAim"]) controls_set_motion_enabled(enabled);
             [self rebuild];
         }];
         a.state = [SAVED boolForKey:key] ? UIMenuElementStateOn : UIMenuElementStateOff;
         return a;
     };
+    UIAction *resetLayout = [UIAction actionWithTitle:@"Reset touch layout" image:nil identifier:nil handler:^(UIAction *action) {
+        [SAVED removeObjectForKey:@"controlsCustomLayout"];
+        [self rebuild];
+    }];
+    resetLayout.attributes = UIMenuElementAttributesDestructive;
     return [UIMenu menuWithTitle:@"On-screen controls" children:@[
         [UIMenu menuWithTitle:@"Size" children:@[choice(@"Small", @"controlsSize", .85), choice(@"Medium", @"controlsSize", 1), choice(@"Large", @"controlsSize", 1.15)]],
         [UIMenu menuWithTitle:@"Visibility" children:@[choice(@"Faint", @"controlsAlpha", .35), choice(@"Medium", @"controlsAlpha", .6), choice(@"Strong", @"controlsAlpha", .9)]],
+        option(@"Edit touch layout", @"controlsEditLayout"), resetLayout,
         option(@"Controller gyro aiming", @"controllerGyroAim"), option(@"Right trackpad instead of stick", @"controlsTrackpad"), option(@"Back buttons", @"controlsBack"), option(@"Vibrate when touched", @"controlsTap"), option(@"Rumble", @"controlsRumble"),
         [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[option(@"Start Steam when the app opens", @"startAtOnce")]]]];
+}
+- (NSString *)layoutKeyForKind:(Kind)kind title:(NSString *)title at:(CGPoint)at {
+    switch (kind) {
+        case KEY: return [@"key." stringByAppendingString:title ?: @"unknown"];
+        case BUTTON: return [@"button." stringByAppendingString:title ?: @"unknown"];
+        case STICK: return at.x < self.bounds.size.width / 2 ? @"stick.left" : @"stick.right";
+        case CROSS: return @"cross";
+        case TRACKPAD: return @"trackpad.right";
+        default: return @"unknown";
+    }
+}
+- (void)placeControl:(Control *)c at:(CGPoint)point {
+    c.at = point;
+    CGRect r = CGRectMake(point.x - c.size.width / 2, point.y - c.size.height / 2, c.size.width, c.size.height);
+    if (c.kind == CROSS) {
+        CGFloat t = c.size.width / 6, h = c.size.width / 2;
+        UIBezierPath *p = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(point.x - t, point.y - h, 2 * t, 2 * h) cornerRadius:6];
+        UIBezierPath *q = [UIBezierPath bezierPathWithRoundedRect:CGRectMake(point.x - h, point.y - t, 2 * h, 2 * t) cornerRadius:6];
+        CGPathRef both = CGPathCreateCopyByUnioningPath(p.CGPath, q.CGPath, false);
+        c.shape.path = both;
+        CGPathRelease(both);
+    } else {
+        CGFloat radius = c.kind == KEY ? 8 : c.kind == TRACKPAD ? 14 : MIN(c.size.width, c.size.height) / 2;
+        c.shape.path = [UIBezierPath bezierPathWithRoundedRect:r cornerRadius:radius].CGPath;
+    }
+    if (c.knob) c.knob.position = point;
+    if (c.text) { CGRect f = c.text.frame; f.origin.x = point.x - f.size.width / 2; f.origin.y = point.y - f.size.height / 2; c.text.frame = f; }
 }
 - (Control *)add:(Kind)kind title:(NSString *)title low:(uint32_t)low high:(uint32_t)high at:(CGPoint)at size:(CGSize)size {
     Control *c = [Control new];
     c.kind = kind; c.title = title; c.low = low; c.high = high; c.at = at; c.size = size;
+    c.layoutKey = [self layoutKeyForKind:kind title:title at:at];
+    NSDictionary *saved = [SAVED dictionaryForKey:@"controlsCustomLayout"][c.layoutKey];
+    if ([saved[@"x"] isKindOfClass:NSNumber.class] && [saved[@"y"] isKindOfClass:NSNumber.class])
+        at = CGPointMake([saved[@"x"] doubleValue] * self.bounds.size.width, [saved[@"y"] doubleValue] * self.bounds.size.height);
+    c.at = at;
     CGRect r = CGRectMake(at.x - size.width / 2, at.y - size.height / 2, size.width, size.height);
     c.shape = [CAShapeLayer layer];
     c.shape.fillColor = [UIColor colorWithWhite:.08 alpha:.55].CGColor;
@@ -354,6 +400,7 @@ static bool shown(void) { return !keyboard && [SAVED boolForKey:place()]; }
         [self.layer addSublayer:c.text];
     }
     c.shape.opacity = c.knob.opacity = c.text.opacity = [SAVED floatForKey:@"controlsAlpha"];
+    if ([SAVED boolForKey:@"controlsEditLayout"]) c.shape.strokeColor = UIColor.systemTealColor.CGColor;
     [self.controls addObject:c];
     return c;
 }
@@ -427,6 +474,7 @@ static bool shown(void) { return !keyboard && [SAVED boolForKey:place()]; }
     self.toggle.accessibilityLabel = keyboardOverlay ? @"Switch to gamepad controls" : shown() ? @"Hide on-screen gamepad controls" : @"Show on-screen gamepad controls";
     self.keyboardToggle.alpha = keyboardOverlay ? .8 : .45;
     self.keyboardToggle.accessibilityLabel = keyboardOverlay ? @"Hide keyboard overlay" : @"Show keyboard overlay";
+    self.toggle.accessibilityValue = [SAVED boolForKey:@"controlsEditLayout"] ? @"Layout editing is on. Drag controls to reposition them." : nil;
     self.keyboardToggle.hidden = !show_game || !controls_to_game();
     CGSize t = [self.toggle sizeThatFits:all], keyboardSize = [self.keyboardToggle sizeThatFits:all], b = [self.back sizeThatFits:all];
     CGFloat left = MAX(10, self.safeAreaInsets.left + 8), top = MAX(4, self.safeAreaInsets.top) + 6;
@@ -453,6 +501,13 @@ static bool shown(void) { return !keyboard && [SAVED boolForKey:place()]; }
 - (void)update {
     Pad p = {0};
     [CATransaction begin]; [CATransaction setDisableActions:YES];
+    if ([SAVED boolForKey:@"controlsEditLayout"]) {
+        for (Control *c in self.controls) c.shape.fillColor = [UIColor colorWithRed:.08 green:.24 blue:.27 alpha:.88].CGColor;
+        [CATransaction commit];
+        on_screen = (Pad){0};
+        publish();
+        return;
+    }
     for (Control *c in self.controls) {
         bool held = c.touch || c.linger;
         c.shape.fillColor = [UIColor colorWithWhite:held && c.kind != STICK ? 1 : .08 alpha:held && c.kind != STICK ? .45 : .55].CGColor;
@@ -490,6 +545,7 @@ static bool shown(void) { return !keyboard && [SAVED boolForKey:place()]; }
         Control *c = [self controlAt:[t locationInView:self]];
         if (!c || c.touch) continue;
         c.touch = t; c.linger = false; c.began = CACurrentMediaTime();
+        if ([SAVED boolForKey:@"controlsEditLayout"]) continue;
         c.click = t.timestamp - c.ended < .3;
         if (c.kind == KEY) [self pressKey:c];
         if (c.kind != BUTTON && c.kind != KEY) [self move:c to:[t locationInView:self]];
@@ -501,6 +557,16 @@ static bool shown(void) { return !keyboard && [SAVED boolForKey:place()]; }
     for (Control *c in self.controls) {
         if (!c.touch || ![touches containsObject:c.touch]) continue;
         CGPoint p = [c.touch locationInView:self];
+        if ([SAVED boolForKey:@"controlsEditLayout"]) {
+            CGFloat minX = c.size.width / 2 + 6, minY = c.size.height / 2 + 6;
+            p.x = MIN(MAX(p.x, minX), MAX(minX, self.bounds.size.width - minX));
+            p.y = MIN(MAX(p.y, minY), MAX(minY, self.bounds.size.height - minY));
+            [self placeControl:c at:p];
+            NSMutableDictionary *layout = [[SAVED dictionaryForKey:@"controlsCustomLayout"] mutableCopy] ?: [NSMutableDictionary new];
+            layout[c.layoutKey] = @{@"x": @(p.x / MAX(self.bounds.size.width, 1)), @"y": @(p.y / MAX(self.bounds.size.height, 1))};
+            [SAVED setObject:layout forKey:@"controlsCustomLayout"];
+            continue;
+        }
         if (c.kind != BUTTON && c.kind != KEY) { [self move:c to:p]; continue; }
         Control *other = [self controlAt:p];  // a thumb may roll from one button to the next
         if (other && other != c && (other.kind == BUTTON || other.kind == KEY) && !other.touch) {
@@ -517,6 +583,7 @@ static bool shown(void) { return !keyboard && [SAVED boolForKey:place()]; }
     for (Control *c in self.controls) {
         if (!c.touch || ![touches containsObject:c.touch]) continue;
         c.ended = c.touch.timestamp;
+        if ([SAVED boolForKey:@"controlsEditLayout"]) { c.touch = nil; continue; }
         if (c.kind == KEY) {
             c.touch = nil;
             double began = c.began, left = began + .1 - CACurrentMediaTime();
