@@ -2,6 +2,7 @@
 // the app's own helper (Unlock.m), for which the iPhone is paired with the app once and a VPN app leads back to the iPhone itself; StikDebug does it
 // otherwise. After that there is one screen, with the options and the button that unlocks the app and starts Steam.
 #import "Unlock.h"
+#import <UniformTypeIdentifiers/UniformTypeIdentifiers.h>
 
 typedef void (^Tell)(double part);
 extern bool shell_unlocked(void), valve_here(void), valve_download(Tell), windows_here(void), windows_download(Tell);
@@ -180,18 +181,220 @@ static UIButton *pick(NSString *key, NSArray<NSString *> *names, NSArray<NSNumbe
 }
 
 typedef enum { STEAM, PAIR, VPN, STIKDEBUG, HOME } Page;
-static NSArray<NSString *> *const FRONTEND_TABS = @[
-    @"steam", @"games", @"desktop", @"components", @"setup",
-];
 
-@interface Setup : UIViewController
+// DroidDeck NavTabs.ALL (ui/NavTabs.kt): the full tab order. DEFAULT_SHELVED tabs live under
+// "More", DEFAULT_HIDDEN start hidden, and "setup" can never be hidden. The user's order,
+// shelved and hidden sets persist in NSUserDefaults (SessionPrefs on Android).
+static NSArray<NSString *> *const FRONTEND_TABS = @[
+    @"steam", @"desktop", @"games", @"frozen", @"downloads", @"setup", @"updates", @"stores", @"recomps",
+    @"soundtracks", @"components", @"files", @"storage", @"sync", @"decky", @"boot-movies", @"npu",
+    @"companions", @"nexus", @"android-apps", @"agent",
+];
+static NSArray<NSString *> *airdeck_tab_order(void) {  // NavTabs.arrange()
+    NSMutableArray *out = [NSMutableArray new];
+    for (NSString *k in [SAVED arrayForKey:@"navTabOrder"] ?: @[]) if ([FRONTEND_TABS containsObject:k] && ![out containsObject:k]) [out addObject:k];
+    for (NSString *k in FRONTEND_TABS) {
+        if ([out containsObject:k]) continue;
+        NSString *before = nil;
+        for (NSString *prev in [FRONTEND_TABS subarrayWithRange:NSMakeRange(0, [FRONTEND_TABS indexOfObject:k])]) if ([out containsObject:prev]) before = prev;
+        if (before) [out insertObject:k atIndex:[out indexOfObject:before] + 1]; else [out insertObject:k atIndex:0];
+    }
+    return out;
+}
+static NSSet<NSString *> *airdeck_tab_shelved(void) {
+    NSArray *saved = [SAVED arrayForKey:@"navTabShelved"];
+    NSSet *dflt = [NSSet setWithArray:@[@"frozen", @"stores", @"recomps", @"soundtracks", @"components", @"files", @"storage", @"sync", @"decky", @"boot-movies", @"npu", @"companions", @"nexus", @"agent"]];
+    return [(saved ? [NSSet setWithArray:saved] : dflt) intersectSet:[NSSet setWithArray:FRONTEND_TABS]];
+}
+static NSSet<NSString *> *airdeck_tab_hidden(void) {
+    NSArray *saved = [SAVED arrayForKey:@"navTabHidden"];
+    NSSet *dflt = [NSSet setWithArray:@[@"android-apps", @"agent"]];
+    NSMutableSet *h = [[(saved ? [NSSet setWithArray:saved] : dflt) intersectSet:[NSSet setWithArray:FRONTEND_TABS]] mutableCopy];
+    [h removeObject:@"setup"];  // NavTabs.hideable: setup is never hidden
+    return h;
+}
+static NSString *airdeck_tab_place(NSString *key) {  // TabPlace: BAR / MORE(shelved) / HIDDEN
+    if ([airdeck_tab_hidden() containsObject:key]) return @"hidden";
+    return [airdeck_tab_shelved() containsObject:key] ? @"more" : @"bar";
+}
+static NSArray<NSString *> *airdeck_listed_tabs(void) {  // order minus hidden (NavTabs.listed)
+    NSMutableSet *hidden = [airdeck_tab_hidden() mutableCopy];
+    return [airdeck_tab_order() filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSString *k, NSDictionary *b) { return ![hidden containsObject:k]; }]];
+}
+static NSArray<NSString *> *airdeck_bar_tabs(void) {
+    NSMutableSet *shelved = [airdeck_tab_shelved() mutableCopy];
+    return [airdeck_listed_tabs() filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSString *k, NSDictionary *b) { return ![shelved containsObject:k]; }]];
+}
+static NSArray<NSString *> *airdeck_more_tabs(void) {
+    NSMutableSet *shelved = [airdeck_tab_shelved() mutableCopy];
+    return [airdeck_listed_tabs() filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSString *k, NSDictionary *b) { return [shelved containsObject:k]; }]];
+}
+static void airdeck_save_tabs(NSArray *order, NSSet *shelved, NSSet *hidden) {  // NavTabs.rearrange persistence
+    [SAVED setObject:order forKey:@"navTabOrder"];
+    [SAVED setObject:shelved.allObjects forKey:@"navTabShelved"];
+    [SAVED setObject:hidden.allObjects forKey:@"navTabHidden"];
+}
+// DroidDeck FrontEndRail.railLabelIcon(), as SF Symbols.
+static NSDictionary<NSString *, NSArray<NSString *> *> *airdeck_tab_defs(void) {
+    return @{
+        @"steam": @[@"Steam", @"gamecontroller.fill"], @"desktop": @[@"Desktop", @"desktopcomputer"],
+        @"games": @[@"Games", @"square.grid.2x2.fill"], @"frozen": @[@"Frozen", @"snowflake"],
+        @"downloads": @[@"Downloads", @"arrow.down.circle.fill"], @"setup": @[@"Setup", @"gearshape.fill"],
+        @"updates": @[@"Updates", @"arrow.triangle.2.circlepath"], @"stores": @[@"Stores", @"tag.fill"],
+        @"recomps": @[@"Recommendations", @"sparkles"], @"soundtracks": @[@"Soundtracks", @"music.note.list"],
+        @"components": @[@"Components", @"shippingbox.fill"], @"files": @[@"Files", @"folder.fill"],
+        @"storage": @[@"Storage", @"internaldrive.fill"], @"sync": @[@"Sync", @"arrow.left.arrow.right"],
+        @"decky": @[@"Decky", @"puzzlepiece.fill"], @"boot-movies": @[@"Boot movies", @"movieclapper.fill"],
+        @"npu": @[@"NPU", @"cpu.fill"], @"companions": @[@"Companions", @"person.2.fill"],
+        @"nexus": @[@"Nexus", @"wrench.and.screwdriver.fill"], @"android-apps": @[@"Android apps", @"square.grid.3x3.fill"],
+        @"agent": @[@"Agent", @"terminal.fill"], @"more": @[@"More", @"ellipsis"],
+    };
+}
+static NSString *airdeck_tab_title(NSString *key) { NSArray *d = airdeck_tab_defs()[key]; return d ? d[0] : key; }
+static NSString *airdeck_tab_symbol(NSString *key) { NSArray *d = airdeck_tab_defs()[key]; return d ? d[1] : @"circle.fill"; }
+
+// --- Steam library on iOS: <Application Support>/home/Steam (App.m lay_out), parsed like
+// DroidDeck Library.kt: steamapps/libraryfolders.vdf for libraries, appmanifest_<id>.acf per game.
+static NSString *airdeck_steam_root(void) {
+    return [NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES)[0] stringByAppendingPathComponent:@"home/Steam"];
+}
+static NSArray<NSString *> *airdeck_steam_libraries(void) {
+    NSMutableArray *libs = [NSMutableArray arrayWithObject:airdeck_steam_root()];
+    NSString *text = [NSString stringWithContentsOfFile:[airdeck_steam_root() stringByAppendingPathComponent:@"steamapps/libraryfolders.vdf"] encoding:NSUTF8StringEncoding error:nil];
+    if (text.length) {
+        NSScanner *sc = [NSScanner scannerWithString:text]; NSString *w = nil, *prev = nil;
+        while (!sc.isAtEnd) {
+            [sc scanUpToString:@"\"" intoString:nil]; if (![sc scanString:@"\"" intoString:nil]) break;
+            [sc scanString:@"\"" intoString:nil]; [sc scanUpToString:@"\"" intoString:&w]; [sc scanString:@"\"" intoString:nil];
+            if ([prev isEqualToString:@"path"] && w.length && ![libs containsObject:w]) [libs addObject:w];
+            prev = w;
+        }
+    }
+    return libs;
+}
+static NSDictionary *airdeck_parse_acf(NSString *path) {  // "key" "value" pairs, as ValveUpdate reads its list
+    NSString *text = [NSString stringWithContentsOfFile:path encoding:NSUTF8StringEncoding error:nil];
+    NSMutableDictionary *out = [NSMutableDictionary new];
+    if (!text.length) return out;
+    NSScanner *sc = [NSScanner scannerWithString:text]; NSString *w = nil, *prev = nil;
+    while (!sc.isAtEnd) {
+        [sc scanUpToString:@"\"" intoString:nil]; if (![sc scanString:@"\"" intoString:nil]) break;
+        [sc scanString:@"\"" intoString:nil]; [sc scanUpToString:@"\"" intoString:&w]; [sc scanString:@"\"" intoString:nil];
+        if (prev.length && w.length) out[prev] = w;
+        prev = w;
+    }
+    return out;
+}
+static NSArray<NSDictionary *> *airdeck_steam_games(void) {
+    NSMutableArray *games = [NSMutableArray new];
+    for (NSString *lib in airdeck_steam_libraries()) {
+        NSString *apps = [lib stringByAppendingPathComponent:@"steamapps"];
+        for (NSString *f in [NSFileManager.defaultManager contentsOfDirectoryAtPath:apps error:nil]) {
+            if (!([f hasPrefix:@"appmanifest_"] && [f hasSuffix:@".acf"])) continue;
+            NSString *appid = [[f stringByDeletingPathExtension] substringFromString:[@"appmanifest_" length]];
+            NSDictionary *acf = airdeck_parse_acf([apps stringByAppendingPathComponent:f]);
+            long long state = [acf[@"StateFlags"] longLongValue];
+            [games addObject:@{@"appid": appid, @"name": acf[@"name"] ?: appid, @"installdir": acf[@"installdir"] ?: @"",
+                @"installed": @((state & 4) != 0), @"state": @(state), @"size": @([acf[@"SizeOnDisk"] longLongValue]),
+                @"downloaded": @([acf[@"BytesDownloaded"] longLongValue]), @"toDownload": @([acf[@"BytesToDownload"] longLongValue])}];
+        }
+    }
+    [games sortUsingComparator:^NSComparisonResult(NSDictionary *a, NSDictionary *b) { return [a[@"name"] localizedCaseInsensitiveCompare:b[@"name"]]; }];
+    return games;
+}
+// --- Cover art: DroidDeck AddedGameArt/SteamStore CDN slots (library_600x900 / header / library_hero),
+// downloaded once and cached in Caches/airdeck-covers; the placeholder only shows until art arrives.
+static NSString *airdeck_cover_file(NSString *slot) {
+    return [slot isEqualToString:@"wide"] ? @"header.jpg" : [slot isEqualToString:@"hero"] ? @"library_hero.jpg" : @"library_600x900.jpg";
+}
+static NSString *airdeck_cover_url(NSString *appid, NSString *slot, BOOL akamai) {
+    return [NSString stringWithFormat:@"https://%@.steamstatic.com/steam/apps/%@/%@", akamai ? @"shared.akamai" : @"cdn.cloudflare", appid, airdeck_cover_file(slot)];
+}
+static NSString *airdeck_cover_cache(NSString *appid, NSString *slot) {
+    NSString *dir = [NSSearchPathForDirectoriesInDomains(NSCachesDirectory, NSUserDomainMask, YES)[0] stringByAppendingPathComponent:@"airdeck-covers"];
+    [NSFileManager.defaultManager createDirectoryAtPath:dir withIntermediateDirectories:YES attributes:nil error:nil];
+    return [dir stringByAppendingPathComponent:[NSString stringWithFormat:@"%@-%@.jpg", appid, slot]];
+}
+static void airdeck_load_cover(UIImageView *view, NSString *appid, NSString *slot) {
+    if (!appid.length) return;
+    NSString *cache = airdeck_cover_cache(appid, slot);
+    UIImage *img = [UIImage imageWithContentsOfFile:cache];
+    if (img) { view.image = img; return; }
+    void (^fetch)(BOOL) = ^(BOOL akamai) {
+        [[NSURLSession.sharedSession dataTaskWithURL:[NSURL URLWithString:airdeck_cover_url(appid, slot, akamai)] completionHandler:^(NSData *data, NSURLResponse *resp, NSError *e) {
+            if (e || !data.length || ((NSHTTPURLResponse *)resp).statusCode != 200) { if (!akamai) fetch(YES); return; }
+            [data writeToFile:cache atomically:YES];
+            UIImage *i = [UIImage imageWithData:data];
+            if (i) dispatch_async(dispatch_get_main_queue(), ^{ view.image = i; });
+        }] resume];
+    };
+    fetch(NO);
+}
+static long long airdeck_folder_size(NSString *path) {
+    long long total = 0;
+    NSDirectoryEnumerator *en = [NSFileManager.defaultManager enumeratorAtPath:path];
+    for (NSString *f in en) {
+        if (en.fileAttributes.fileType == NSFileTypeRegular) total += en.fileAttributes.fileSize;
+        if (total > (1LL << 33)) break;
+    }
+    return total;
+}
+static NSString *airdeck_bytes(long long n) { return [NSByteCountFormatter stringFromByteCount:n countStyle:NSByteCountFormatterCountStyleFile]; }
+// One library tile (DroidDeck LibraryPage cover cards): real Steam art over a tinted placeholder.
+static UIView *airdeck_game_card(NSDictionary *game, BOOL wide) {
+    static int palette[] = {0x62676F, 0x555A62, 0x6A6F76, 0x4F545B, 0x575C63, 0x686D74, 0x51565D, 0x60656D, 0x565B62, 0x686D74, 0x52575E};
+    NSString *appid = game[@"appid"] ?: @"", *name = game[@"name"] ?: appid;
+    UIView *tile = [UIView new];
+    tile.backgroundColor = rgb(palette[appid.hash % 11]);
+    tile.layer.cornerRadius = 13; tile.layer.borderWidth = 1; tile.layer.borderColor = [UIColor colorWithWhite:1 alpha:.16].CGColor; tile.clipsToBounds = YES;
+    UIImageView *glyph = symbol(@"gamecontroller.fill", 26, [UIColor colorWithWhite:1 alpha:.24]);
+    glyph.translatesAutoresizingMaskIntoConstraints = NO;
+    [tile addSubview:glyph];
+    UIImageView *img = [UIImageView new];
+    img.contentMode = UIViewContentModeScaleAspectFill; img.clipsToBounds = YES; img.translatesAutoresizingMaskIntoConstraints = NO;
+    [tile addSubview:img];
+    airdeck_load_cover(img, appid, wide ? @"wide" : @"cover");
+    UILabel *label = text(name, 12, UIFontWeightSemibold, UIColor.whiteColor);
+    label.numberOfLines = 2; label.translatesAutoresizingMaskIntoConstraints = NO;
+    [tile addSubview:label];
+    NSLayoutConstraint *aspect = [tile.widthAnchor constraintEqualToAnchor:tile.heightAnchor multiplier:wide ? 460.0 / 215.0 : 600.0 / 900.0];
+    aspect.priority = UILayoutPriorityDefaultHigh - 1;  // the hero mosaic sets an explicit size instead
+    [NSLayoutConstraint activateConstraints:@[
+        [glyph.centerXAnchor constraintEqualToAnchor:tile.centerXAnchor], [glyph.centerYAnchor constraintEqualToAnchor:tile.centerYAnchor],
+        [img.leadingAnchor constraintEqualToAnchor:tile.leadingAnchor], [img.trailingAnchor constraintEqualToAnchor:tile.trailingAnchor],
+        [img.topAnchor constraintEqualToAnchor:tile.topAnchor], [img.bottomAnchor constraintEqualToAnchor:tile.bottomAnchor],
+        [label.leadingAnchor constraintEqualToAnchor:tile.leadingAnchor constant:8], [label.trailingAnchor constraintEqualToAnchor:tile.trailingAnchor constant:-8],
+        [label.bottomAnchor constraintEqualToAnchor:tile.bottomAnchor constant:-8], aspect,
+    ]];
+    return tile;
+}
+static UIView *airdeck_steam_grid(NSArray<NSDictionary *> *games, NSString *search) {  // LibraryPage grid: 3 across
+    UIStackView *grid = stack(UILayoutConstraintAxisVertical, 12, @[]);
+    NSArray *filtered = games;
+    if (search.length) filtered = [games filteredArrayUsingPredicate:[NSPredicate predicateWithBlock:^BOOL(NSDictionary *g, NSDictionary *b) { return [g[@"name"] rangeOfString:search options:NSCaseInsensitiveSearch].location != NSNotFound; }]];
+    if (!filtered.count) {
+        [grid addArrangedSubview:row(symbol(@"gamecontroller", 20, BLUE), @"No games found", @"Install a game in Steam, or clear the search.", nil)];
+        return grid;
+    }
+    for (NSUInteger i = 0; i < filtered.count; i += 3) {
+        UIStackView *r = stack(UILayoutConstraintAxisHorizontal, 12, @[]);
+        r.distribution = UIStackViewDistributionFillEqually;
+        NSUInteger n = MIN(3, filtered.count - i);
+        for (NSUInteger j = 0; j < n; j++) [r addArrangedSubview:airdeck_game_card(filtered[i + j], NO)];
+        for (NSUInteger j = n; j < 3; j++) [r addArrangedSubview:[UIView new]];
+        [grid addArrangedSubview:r];
+    }
+    return grid;
+}
+
+@interface Setup : UIViewController <UIGestureRecognizerDelegate, UITextFieldDelegate>
 @property(nonatomic) UIScrollView *scroll;
 @property(nonatomic) UIStackView *content, *bottom;
 @property(nonatomic) NSLayoutConstraint *contentWidth;
 @property(nonatomic) UIView *splash;
 @property(nonatomic) UILabel *doing, *amount;  // what is being done while Steam starts, and how far the download is
 @property(nonatomic) UIProgressView *bar;
-@property(nonatomic) NSString *problem, *drawn, *copied, *selectedTab;
+@property(nonatomic) NSString *problem, *drawn, *copied, *selectedTab, *searchText;
 @property(nonatomic) UIStackView *drawing;
 @property(nonatomic) NSTimer *watch;
 @property(nonatomic) int vpn;  // 1 on, 0 off, -1 not known yet
@@ -393,7 +596,7 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
     [self setNeedsUpdateOfSupportedInterfaceOrientations];
     bool vpnApp = can_open(@"clashmi://"), profile = [SAVED boolForKey:@"vpnProfile"];
     // Drawn anew only when something is different, so that an open menu stays
-    NSString *now = [NSString stringWithFormat:@"%d %d %d %d %d %d %d %d %d %d %@ %@ %@ %@", page, self.busy, vpnApp, profile, self.vpn, [self own], [self stikdebug], unlock_paired(), self.broken, self.copying, self.problem, self.copied, self.selectedTab, own_games()];
+    NSString *now = [NSString stringWithFormat:@"%d %d %d %d %d %d %d %d %d %d %@ %@ %@ %@ %@ %@ %@ %@ %@ %@", page, self.busy, vpnApp, profile, self.vpn, [self own], [self stikdebug], unlock_paired(), self.broken, self.copying, self.problem, self.copied, self.selectedTab, own_games(), self.searchText ?: @"", [SAVED arrayForKey:@"navTabOrder"], [SAVED arrayForKey:@"navTabShelved"], [SAVED arrayForKey:@"navTabHidden"], [SAVED stringForKey:@"launcherTabLayout"] ?: @"auto"];
     if ([now isEqual:self.drawn]) return;
     self.drawn = now;
     for (UIStackView *s in @[self.content, self.bottom]) for (UIView *v in s.arrangedSubviews) [v removeFromSuperview];
@@ -470,14 +673,85 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
     if (UIAccessibilityIsReduceMotionEnabled()) change();
     else [UIView transitionWithView:self.scroll duration:.24 options:UIViewAnimationOptionTransitionCrossDissolve | UIViewAnimationOptionAllowAnimatedContent animations:change completion:nil];
 }
+- (UIButton *)tabPlaceMenu:(NSString *)key {  // TabsSettings: Bar / More / Hidden per tab
+    NSMutableArray *acts = [NSMutableArray new];
+    for (NSString *place in @[@"bar", @"more", @"hidden"]) {
+        if ([place isEqualToString:@"hidden"] && [key isEqualToString:@"setup"]) continue;  // setup is never hideable
+        NSString *p = [place copy];
+        UIAction *a = [UIAction actionWithTitle:[p capitalizedString] image:nil identifier:nil handler:^(UIAction *x) {
+            NSMutableSet *shelved = [airdeck_tab_shelved() mutableCopy], *hidden = [airdeck_tab_hidden() mutableCopy];
+            [shelved removeObject:key]; [hidden removeObject:key];
+            if ([p isEqualToString:@"more"]) [shelved addObject:key];
+            if ([p isEqualToString:@"hidden"]) [hidden addObject:key];
+            airdeck_save_tabs(airdeck_tab_order(), shelved, hidden);
+            self.drawn = nil; [self refresh];
+        }];
+        a.state = [airdeck_tab_place(key) isEqualToString:p] ? UIMenuElementStateOn : UIMenuElementStateOff;
+        [acts addObject:a];
+    }
+    return menu(acts);
+}
+- (void)searchChanged:(UITextField *)f { self.searchText = f.text; }
+- (BOOL)textFieldShouldReturn:(UITextField *)f { [f resignFirstResponder]; self.searchText = f.text; self.drawn = nil; [self refresh]; return YES; }
+// DroidDeck PageSwipe.kt: a horizontal swipe past 72pt, or a 32pt fling over 900pt/s, turns the page.
+- (void)pageSwiped:(UIPanGestureRecognizer *)g {
+    if (g.state != UIGestureRecognizerStateEnded) return;
+    CGPoint t = [g translationInView:g.view], v = [g velocityInView:g.view];
+    BOOL far = fabs(t.x) > 72;
+    BOOL flung = fabs(t.x) > 32 && fabs(v.x) > 900 && ((v.x > 0) == (t.x > 0));
+    if (!(fabs(t.x) > fabs(t.y) * 1.5 && (far || flung))) return;
+    NSArray *keys = airdeck_listed_tabs();
+    NSInteger at = [keys indexOfObject:self.selectedTab ?: @"steam"];
+    if (at == NSNotFound) return;
+    NSInteger next = at + (t.x < 0 ? 1 : -1);
+    if (next < 0 || next >= (NSInteger)keys.count) return;
+    [self chooseTab:keys[next]];
+}
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldReceiveTouch:(UITouch *)t { return ![t.view isKindOfClass:UIControl.class]; }
+- (BOOL)gestureRecognizer:(UIGestureRecognizer *)g shouldRecognizeSimultaneouslyWithGestureRecognizer:(UIGestureRecognizer *)o { return YES; }
+- (BOOL)gestureRecognizerShouldBegin:(UIGestureRecognizer *)g {
+    if ([g isKindOfClass:UIPanGestureRecognizer.class]) {
+        CGPoint t = [(UIPanGestureRecognizer *)g translationInView:g.view];
+        return fabs(t.x) > fabs(t.y) * 2;
+    }
+    return YES;
+}
 - (UIView *)tabNavigation:(BOOL)landscapeRail {
-    NSDictionary<NSString *, NSArray<NSString *> *> *tabs = @{
-        @"steam": @[@"Steam", @"gamecontroller.fill"], @"games": @[@"Games", @"gamecontroller.fill"],
-        @"desktop": @[@"Desktop", @"desktopcomputer"], @"components": @[@"Components", @"shippingbox"],
-        @"setup": @[@"Setup", @"gearshape"],
-    };
     BOOL sideBySide = landscapeRail;
     BOOL horizontal = !landscapeRail;
+    NSArray<NSString *> *bar = airdeck_bar_tabs(), *more = airdeck_more_tabs();
+    // LauncherTabLayout.usesDropdown + TabMenu.tabsAsMenu(width, count):
+    // count > 2 && width < 600 && width / count < 96 collapses the row into one chip.
+    NSString *layout = [SAVED stringForKey:@"launcherTabLayout"] ?: @"auto";
+    CGFloat width = MAX(1, self.view.bounds.size.width);
+    NSInteger count = bar.count;
+    BOOL automatic = horizontal || (count > 2 && width < 600 && width / MAX(count, 1) < 96);
+    BOOL dropdown = count > 1 && ([layout isEqualToString:@"dropdown"] || ([layout isEqualToString:@"auto"] && automatic) ||
+        ([layout isEqualToString:@"portrait"] && horizontal) || ([layout isEqualToString:@"landscape"] && landscapeRail));
+    if (dropdown) {  // TabMenu chip naming the shown tab, opening the list
+        NSString *key = [self.selectedTab isEqualToString:@"more"] ? @"steam" : (self.selectedTab ?: @"steam");
+        if (![airdeck_listed_tabs() containsObject:key]) key = bar.firstObject ?: @"steam";
+        UIButtonConfiguration *look = UIButtonConfiguration.tintedButtonConfiguration;
+        look.title = airdeck_tab_title(key);
+        look.image = [UIImage systemImageNamed:airdeck_tab_symbol(key)];
+        look.imagePlacement = NSDirectionalRectEdgeLeading; look.imagePadding = 8;
+        look.cornerStyle = UIButtonConfigurationCornerStyleFixed;
+        look.contentInsets = NSDirectionalEdgeInsetsMake(10, 14, 10, 10);
+        look.baseBackgroundColor = rgb(0x152A43); look.baseForegroundColor = BLUE;
+        UIButton *chip = [UIButton buttonWithConfiguration:look primaryAction:nil];
+        pressMotion(chip);
+        NSMutableArray *acts = [NSMutableArray new];
+        for (NSString *k in airdeck_listed_tabs()) {
+            NSString *chosen = [k copy];
+            UIAction *a = [UIAction actionWithTitle:airdeck_tab_title(k) image:[UIImage systemImageNamed:airdeck_tab_symbol(k)] identifier:nil handler:^(UIAction *x) { [self chooseTab:chosen]; }];
+            a.state = [self.selectedTab isEqualToString:k] ? UIMenuElementStateOn : UIMenuElementStateOff;
+            [acts addObject:a];
+        }
+        chip.menu = [UIMenu menuWithTitle:@"Tabs" children:acts];
+        chip.showsMenuAsPrimaryAction = YES; chip.changesSelectionAsPrimaryAction = YES;
+        [chip.heightAnchor constraintEqualToConstant:48].active = YES;
+        return chip;
+    }
     UIScrollView *scroll = [UIScrollView new];
     scroll.showsHorizontalScrollIndicator = NO;
     scroll.showsVerticalScrollIndicator = NO;
@@ -487,22 +761,23 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
     items.alignment = UIStackViewAlignmentFill;
     items.translatesAutoresizingMaskIntoConstraints = NO;
     [scroll addSubview:items];
-    NSMutableArray<NSLayoutConstraint *> *layout = [NSMutableArray arrayWithArray:@[
+    NSMutableArray<NSLayoutConstraint *> *layoutConstraints = [NSMutableArray arrayWithArray:@[
         [items.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor],
         [items.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor],
         [items.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor],
         [items.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor],
     ]];
-    [layout addObject:horizontal ? [items.heightAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.heightAnchor]
+    [layoutConstraints addObject:horizontal ? [items.heightAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.heightAnchor]
                               : [items.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor]];
-    [NSLayoutConstraint activateConstraints:layout];
+    [NSLayoutConstraint activateConstraints:layoutConstraints];
     CGFloat itemHeight = horizontal ? 56 : MAX(52, MIN(68, self.view.bounds.size.height * .085));
-    for (NSString *key in FRONTEND_TABS) {
-        NSArray<NSString *> *definition = tabs[key];
-        BOOL active = [self.selectedTab isEqualToString:key];
+    NSArray<NSString *> *shown = more.count ? [bar arrayByAddingObject:@"more"] : bar;
+    for (NSString *key in shown) {
+        BOOL isMore = [key isEqualToString:@"more"];
+        BOOL active = isMore ? [more containsObject:self.selectedTab] : [self.selectedTab isEqualToString:key];
         UIButtonConfiguration *look = UIButtonConfiguration.tintedButtonConfiguration;
-        look.title = definition[0];
-        look.image = [UIImage systemImageNamed:definition[1]];
+        look.title = airdeck_tab_title(key);
+        look.image = [UIImage systemImageNamed:airdeck_tab_symbol(key)];
         look.imagePlacement = sideBySide ? NSDirectionalRectEdgeLeading : NSDirectionalRectEdgeTop;
         look.imagePadding = sideBySide ? 10 : 5;
         look.cornerStyle = UIButtonConfigurationCornerStyleFixed;
@@ -513,9 +788,21 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
         button.contentHorizontalAlignment = sideBySide ? UIControlContentHorizontalAlignmentLeading : UIControlContentHorizontalAlignmentCenter;
         pressMotion(button);
         if (horizontal) [button.widthAnchor constraintGreaterThanOrEqualToConstant:72].active = YES;
-        NSString *chosen = [key copy];
-        [button addAction:[UIAction actionWithHandler:^(UIAction *action) { [self chooseTab:chosen]; }]
-         forControlEvents:UIControlEventTouchUpInside];
+        if (isMore) {  // NavTabs.MORE: opens the shelved tabs
+            NSMutableArray *acts = [NSMutableArray new];
+            for (NSString *k in more) {
+                NSString *chosen = [k copy];
+                UIAction *a = [UIAction actionWithTitle:airdeck_tab_title(k) image:[UIImage systemImageNamed:airdeck_tab_symbol(k)] identifier:nil handler:^(UIAction *x) { [self chooseTab:chosen]; }];
+                a.state = [self.selectedTab isEqualToString:k] ? UIMenuElementStateOn : UIMenuElementStateOff;
+                [acts addObject:a];
+            }
+            button.menu = [UIMenu menuWithTitle:@"More" children:acts];
+            button.showsMenuAsPrimaryAction = YES; button.changesSelectionAsPrimaryAction = YES;
+        } else {
+            NSString *chosen = [key copy];
+            [button addAction:[UIAction actionWithHandler:^(UIAction *action) { [self chooseTab:chosen]; }]
+             forControlEvents:UIControlEventTouchUpInside];
+        }
         [button.heightAnchor constraintGreaterThanOrEqualToConstant:itemHeight].active = YES;
         [items addArrangedSubview:button];
     }
@@ -546,7 +833,28 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
         add.enabled = !self.copying;
         [rows addObject:row(nil, @"Add a non-Steam game", self.copied ?: @"Choose its folder in Files", add)];
         [self add:[self homeSection:@"Games" rows:rows] space:12];
-        [self add:card(@[row(symbol(@"info.circle", 18, SOFT), @"Steam titles", @"The complete Steam library, artwork, store and cloud-save screens are provided by Valve's Steam client.", nil)]) space:12];
+        NSMutableArray *installed = [NSMutableArray new];
+        for (NSDictionary *g in airdeck_steam_games()) if (g[@"installed"].boolValue) [installed addObject:g];
+        [self add:airdeck_steam_grid(installed, self.searchText) space:12];
+        return;
+    }
+    if ([tab isEqualToString:@"steam"]) {
+        UITextField *field = [UITextField new];
+        field.placeholder = @"Search library"; field.text = self.searchText; field.delegate = self;
+        field.returnKeyType = UIReturnKeySearch; field.textColor = UIColor.whiteColor;
+        field.font = [UIFont systemFontOfSize:16]; field.tintColor = BLUE;
+        [field addTarget:self action:@selector(searchChanged:) forControlEvents:UIControlEventEditingChanged];
+        UIView *wrap = [UIView new]; field.translatesAutoresizingMaskIntoConstraints = NO;
+        [wrap addSubview:field];
+        [NSLayoutConstraint activateConstraints:@[
+            [field.leadingAnchor constraintEqualToAnchor:wrap.leadingAnchor constant:16], [field.trailingAnchor constraintEqualToAnchor:wrap.trailingAnchor constant:-16],
+            [field.topAnchor constraintEqualToAnchor:wrap.topAnchor constant:10], [field.bottomAnchor constraintEqualToAnchor:wrap.bottomAnchor constant:-10],
+        ]];
+        [self add:card(@[wrap]) space:12];
+        NSMutableArray *installed = [NSMutableArray new];
+        for (NSDictionary *g in airdeck_steam_games()) if (g[@"installed"].boolValue) [installed addObject:g];
+        [self add:airdeck_steam_grid(installed, self.searchText) space:12];
+        [self add:card(@[row(symbol(@"gamecontroller", 20, BLUE), @"Open Steam", @"Your Steam experience remains powered by Valve's client.", nil)]) space:12];
         return;
     }
     if ([tab isEqualToString:@"setup"] || [tab isEqualToString:@"input"]) {
@@ -587,22 +895,75 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
             unlocking.attributes = everything.attributes = UIMenuElementAttributesDestructive;
             reset.menu = [UIMenu menuWithTitle:@"Your login, games and saves stay." children:@[unlocking, everything]];
             reset.showsMenuAsPrimaryAction = YES;
+            NSMutableArray *layoutActs = [NSMutableArray new];
+            for (NSArray<NSString *> *choice in @[@[@"auto", @"Automatic"], @[@"portrait", @"Portrait"], @[@"landscape", @"Landscape"], @[@"dropdown", @"Dropdown"], @[@"tabs", @"Tabs row"]]) {
+                NSString *cid = [choice[0] copy];
+                UIAction *a = [UIAction actionWithTitle:choice[1] image:nil identifier:nil handler:^(UIAction *x) { [SAVED setObject:cid forKey:@"launcherTabLayout"]; self.drawn = nil; [self refresh]; }];
+                a.state = [[SAVED stringForKey:@"launcherTabLayout"] ?: @"auto" isEqualToString:cid] ? UIMenuElementStateOn : UIMenuElementStateOff;
+                [layoutActs addObject:a];
+            }
+            [rows addObject:row(nil, @"Tab layout", @"How the tabs are shown", menu(layoutActs))];
             [rows addObject:row(nil, @"Help and diagnostics", @"Share the latest startup log or reset setup", share)];
             [rows addObject:row(nil, @"Set up again", nil, reset)];
         }
         [self add:[self homeSection:[tab isEqualToString:@"input"] ? @"Input settings" : @"Setup" rows:rows] space:12];
+        if ([tab isEqualToString:@"setup"]) {
+            NSMutableArray *tabRows = [NSMutableArray new];
+            for (NSString *key in airdeck_tab_order())
+                [tabRows addObject:row(symbol(airdeck_tab_symbol(key), 18, BLUE), airdeck_tab_title(key), [airdeck_tab_place(key) capitalizedString], [self tabPlaceMenu:key])];
+            [self add:[self homeSection:@"Tabs" rows:tabRows] space:12];
+        }
+        return;
+    }
+    if ([tab isEqualToString:@"files"]) {
+        NSString *dir = [NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES)[0] stringByAppendingPathComponent:@"Games"];
+        NSMutableArray *rows = [NSMutableArray new];
+        NSArray *names = [[NSFileManager.defaultManager contentsOfDirectoryAtPath:dir error:nil] sortedArrayUsingSelector:@selector(compare:)];
+        for (NSString *name in names ?: @[]) {
+            NSString *path = [dir stringByAppendingPathComponent:name];
+            BOOL isDir = NO; [NSFileManager.defaultManager fileExistsAtPath:path isDirectory:&isDir];
+            [rows addObject:row(symbol(isDir ? @"folder.fill" : @"doc.fill", 20, BLUE), name, airdeck_bytes(airdeck_folder_size(path)), nil)];
+        }
+        if (!rows.count) [rows addObject:row(symbol(@"folder", 20, SOFT), @"No imported games", @"Games copied into AirDeck appear here.", nil)];
+        UIButton *add = [self link:self.copying ? @"Adding…" : @"Choose" does:^{ own_game_add(self, ^(NSString *what, bool busy) { self.copied = what; self.copying = busy; self.drawn = nil; [self refresh]; }); }];
+        UIButtonConfiguration *style = add.configuration; style.contentInsets = NSDirectionalEdgeInsetsZero; add.configuration = style;
+        add.enabled = !self.copying;
+        [rows addObject:row(nil, @"Import a game folder", self.copied ?: @"Choose its folder in Files", add)];
+        [self add:[self homeSection:@"Files" rows:rows] space:12];
         return;
     }
     if ([tab isEqualToString:@"downloads"] || [tab isEqualToString:@"updates"] || [tab isEqualToString:@"components"] || [tab isEqualToString:@"storage"]) {
-        NSString *steam = valve_here() ? @"Installed" : @"Not installed";
-        NSString *windows = windows_here() ? @"Installed" : @"Not installed";
-        NSMutableArray<UIView *> *rows = [NSMutableArray arrayWithArray:@[
-            row(symbol(@"checkmark.seal", 20, BLUE), @"Valve Steam client", steam, nil),
-            row(symbol(@"shippingbox", 20, BLUE), @"Proton / Windows runtime", windows, nil),
-            row(nil, @"Updates", @"Runtime bundle updates are checked as part of the iOS app's Steam startup flow.", nil),
-        ]];
-        if ([tab isEqualToString:@"components"]) [rows addObject:row(symbol(@"waveform.path.ecg", 20, BLUE), @"Performance HUD", @"AirDeck can show frame rate, frame times, CPU/GPU load, memory and battery. iOS does not expose device temperature or clock readings.", nil)];
-        NSString *title = [tab isEqualToString:@"downloads"] ? @"Downloads" : [tab isEqualToString:@"updates"] ? @"Updates" : [tab isEqualToString:@"storage"] ? @"Installed components & storage" : @"Compatibility components";
+        NSString *docs = NSSearchPathForDirectoriesInDomains(NSDocumentDirectory, NSUserDomainMask, YES)[0];
+        NSString *support = NSSearchPathForDirectoriesInDomains(NSApplicationSupportDirectory, NSUserDomainMask, YES)[0];
+        NSString *title = [tab isEqualToString:@"downloads"] ? @"Downloads" : [tab isEqualToString:@"updates"] ? @"Updates" : [tab isEqualToString:@"storage"] ? @"Storage" : @"Compatibility components";
+        NSMutableArray<UIView *> *rows = [NSMutableArray new];
+        if ([tab isEqualToString:@"downloads"]) {  // appmanifest BytesDownloaded / BytesToDownload
+            for (NSDictionary *g in airdeck_steam_games()) {
+                if (g[@"installed"].boolValue) continue;
+                long long done = [g[@"downloaded"] longLongValue], todo = [g[@"toDownload"] longLongValue];
+                NSString *detail = todo > 0 ? [NSString stringWithFormat:@"%@ of %@ (%.0f%%)", airdeck_bytes(done), airdeck_bytes(done + todo), 100.0 * done / MAX(done + todo, 1)] : @"Waiting to download";
+                [rows addObject:row(symbol(@"arrow.down.circle.fill", 20, BLUE), g[@"name"], detail, nil)];
+            }
+            if (!rows.count) [rows addObject:row(symbol(@"checkmark.circle.fill", 20, GOOD), @"No active downloads", @"Everything in your library is installed.", nil)];
+        } else if ([tab isEqualToString:@"updates"]) {  // Documents/valve/<version>, newest first
+            NSString *base = [docs stringByAppendingPathComponent:@"valve"];
+            NSArray *versions = [[NSFileManager.defaultManager contentsOfDirectoryAtPath:base error:nil] sortedArrayUsingComparator:^NSComparisonResult(NSString *a, NSString *b) { return b.longLongValue > a.longLongValue ? NSOrderedAscending : NSOrderedDescending; }];
+            if (!versions.count) [rows addObject:row(symbol(@"arrow.triangle.2.circlepath", 20, BLUE), @"Steam client", valve_here() ? @"Installed" : @"Not installed", nil)];
+            for (NSString *v in versions ?: @[]) [rows addObject:row(symbol(@"shippingbox", 20, BLUE), [NSString stringWithFormat:@"Steam %@", v], [versions indexOfObject:v] ? airdeck_bytes(airdeck_folder_size([base stringByAppendingPathComponent:v])) : @"In use", nil)];
+            [rows addObject:row(nil, @"Windows runtime", windows_here() ? @"Installed" : @"Not installed", nil)];
+        } else if ([tab isEqualToString:@"storage"]) {  // folder sizes on this iPhone
+            [rows addObject:row(symbol(@"internaldrive.fill", 20, BLUE), @"Steam library", airdeck_bytes(airdeck_folder_size(airdeck_steam_root())), nil)];
+            [rows addObject:row(symbol(@"shippingbox", 20, BLUE), @"Valve client packages", airdeck_bytes(airdeck_folder_size([docs stringByAppendingPathComponent:@"valve"])), nil)];
+            [rows addObject:row(symbol(@"gamecontroller", 20, BLUE), @"Windows runtime (Wine)", airdeck_bytes(airdeck_folder_size([docs stringByAppendingPathComponent:@"windows"])), nil)];
+            [rows addObject:row(symbol(@"folder.fill", 20, BLUE), @"Imported games", airdeck_bytes(airdeck_folder_size([docs stringByAppendingPathComponent:@"Games"])), nil)];
+            [rows addObject:row(symbol(@"photo.fill", 20, BLUE), @"Cover art cache", airdeck_bytes(airdeck_folder_size([airdeck_cover_cache(@"", @"") stringByDeletingLastPathComponent])), nil)];
+            NSDictionary *vol = [[NSURL fileURLWithPath:support] resourceValuesForKeys:@[NSURLVolumeTotalCapacityKey, NSURLVolumeAvailableCapacityKey] error:nil];
+            if (vol[NSURLVolumeTotalCapacityKey]) [rows addObject:row(symbol(@"iphone", 20, BLUE), @"Device storage", [NSString stringWithFormat:@"%@ free of %@", airdeck_bytes([vol[NSURLVolumeAvailableCapacityKey] longLongValue]), airdeck_bytes([vol[NSURLVolumeTotalCapacityKey] longLongValue])], nil)];
+        } else {  // components
+            [rows addObject:row(symbol(@"checkmark.seal", 20, BLUE), @"Valve Steam client", valve_here() ? @"Installed" : @"Not installed", nil)];
+            [rows addObject:row(symbol(@"shippingbox", 20, BLUE), @"Proton / Windows runtime", windows_here() ? airdeck_bytes(airdeck_folder_size([docs stringByAppendingPathComponent:@"windows"])) : @"Not installed", nil)];
+            [rows addObject:row(symbol(@"waveform.path.ecg", 20, BLUE), @"Performance HUD", @"Frame rate, frame times, CPU/GPU load, memory and battery. iOS does not expose device temperature or clock readings.", nil)];
+        }
         [self add:[self homeSection:title rows:rows] space:12];
         return;
     }
@@ -780,6 +1141,10 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
 
     CGFloat heroWidth = MAX(1, landscapeRail ? screenWidth - sidebarWidth : screenWidth);
     CGFloat heroHeight = MAX(1, screenHeight - 32 - (landscapeRail ? 0 : 172));
+    UIPanGestureRecognizer *pageSwipe = [[UIPanGestureRecognizer alloc] initWithTarget:self action:@selector(pageSwiped:)];
+    pageSwipe.delegate = self;
+    [hero addGestureRecognizer:pageSwipe];
+    NSArray<NSDictionary *> *steamGames = airdeck_steam_games();
     NSArray<NSArray<NSNumber *> *> *mosaic = @[
         @[@.03, @.06, @.19, @.18, @(-.035), @(0x62676F)], @[@.26, @.02, @.17, @.20, @.025, @(0x555A62)],
         @[@.47, @.08, @.20, @.17, @(-.02), @(0x6A6F76)], @[@.72, @.03, @.22, @.19, @.03, @(0x4F545B)],
@@ -788,8 +1153,9 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
         @[@.17, @.56, @.19, @.17, @(-.02), @(0x565B62)], @[@.45, @.59, @.18, @.16, @.03, @(0x686D74)],
         @[@.70, @.56, @.20, @.18, @(-.02), @(0x52575E)],
     ];
+    NSUInteger tileIndex = 0;
     for (NSArray<NSNumber *> *spec in mosaic) {
-        UIView *tile = gamePlaceholderCard(rgb(spec[5].intValue));
+        UIView *tile = tileIndex < steamGames.count ? airdeck_game_card(steamGames[tileIndex++], YES) : gamePlaceholderCard(rgb(spec[5].intValue));
         tile.translatesAutoresizingMaskIntoConstraints = NO;
         tile.transform = CGAffineTransformMakeRotation(spec[4].floatValue);
         [hero addSubview:tile];
