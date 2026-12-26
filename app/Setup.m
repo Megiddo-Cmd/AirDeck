@@ -34,7 +34,15 @@ static bool can_open(NSString *url) { return [UIApplication.sharedApplication ca
 static UIColor *rgb(int c) { return [UIColor colorWithRed:(c >> 16) / 255. green:(c >> 8 & 255) / 255. blue:(c & 255) / 255. alpha:1]; }
 #define BACK rgb(0x0A0B0D)
 #define CARD rgb(0x121417)
-#define BLUE rgb(0x1A9FFF)
+static UIColor *accent(void) {
+    switch ([NSUserDefaults.standardUserDefaults integerForKey:@"launcherAccent"]) {
+        case 1: return rgb(0xA88BFA);
+        case 2: return rgb(0x4CD37F);
+        case 3: return rgb(0xFFB84D);
+        default: return rgb(0x1A9FFF);
+    }
+}
+#define BLUE accent()
 #define GOOD rgb(0x4CD37F)
 #define AMBER rgb(0xFFB84D)
 #define SOFT rgb(0x9AA3AF)
@@ -116,6 +124,24 @@ static UIButton *menu(NSArray<UIMenuElement *> *children) {
     b.showsMenuAsPrimaryAction = YES; b.changesSelectionAsPrimaryAction = YES;
     return b;
 }
+static void pressMotion(UIButton *button) {
+    button.layer.cornerRadius = 14;
+    __weak UIButton *weakButton = button;
+    [button addAction:[UIAction actionWithHandler:^(UIAction *action) {
+        if (UIAccessibilityIsReduceMotionEnabled()) return;
+        [UIView animateWithDuration:.12 delay:0 options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState animations:^{
+            weakButton.transform = CGAffineTransformMakeScale(.96, .96);
+        } completion:nil];
+    }] forControlEvents:UIControlEventTouchDown];
+    for (NSNumber *event in @[@(UIControlEventTouchUpInside), @(UIControlEventTouchUpOutside), @(UIControlEventTouchCancel), @(UIControlEventTouchDragExit)]) {
+        [button addAction:[UIAction actionWithHandler:^(UIAction *action) {
+            if (UIAccessibilityIsReduceMotionEnabled()) return;
+            [UIView animateWithDuration:.22 delay:0 usingSpringWithDamping:.72 initialSpringVelocity:.2
+                                 options:UIViewAnimationOptionAllowUserInteraction | UIViewAnimationOptionBeginFromCurrentState
+                              animations:^{ weakButton.transform = CGAffineTransformIdentity; } completion:nil];
+        }] forControlEvents:event.unsignedIntegerValue];
+    }
+}
 static UIButton *pick(NSString *key, NSArray<NSString *> *names, NSArray<NSNumber *> *values) {
     NSMutableArray *all = [NSMutableArray new];
     for (NSUInteger i = 0; i < names.count; i++) {
@@ -128,8 +154,8 @@ static UIButton *pick(NSString *key, NSArray<NSString *> *names, NSArray<NSNumbe
 
 typedef enum { STEAM, PAIR, VPN, STIKDEBUG, HOME } Page;
 static NSArray<NSString *> *const FRONTEND_TABS = @[
-    @"steam", @"games", @"frozen", @"downloads", @"setup", @"updates", @"stores", @"recomps", @"soundtracks",
-    @"components", @"storage", @"sync", @"decky", @"boot-movies", @"npu", @"companions", @"nexus", @"android-apps", @"agent",
+    @"steam", @"games", @"components", @"setup", @"input", @"frozen", @"downloads", @"updates", @"stores", @"recomps", @"soundtracks",
+    @"storage", @"sync", @"decky", @"boot-movies", @"npu", @"companions", @"nexus", @"android-apps", @"agent",
 ];
 
 @interface Setup : UIViewController
@@ -192,7 +218,13 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
     self.doing = text(@"Starting Steam", 15, UIFontWeightRegular, SOFT);
     UIActivityIndicatorView *turning = [[UIActivityIndicatorView alloc] initWithActivityIndicatorStyle:UIActivityIndicatorViewStyleMedium];
     [turning startAnimating];
-    UIStackView *splash = stack(UILayoutConstraintAxisVertical, 22, @[logo(88), stack(UILayoutConstraintAxisHorizontal, 10, @[turning, self.doing])]);
+    UIImageView *throbber = (UIImageView *)logo(88);
+    if (!UIAccessibilityIsReduceMotionEnabled()) {
+        CABasicAnimation *breath = [CABasicAnimation animationWithKeyPath:@"transform.scale"];
+        breath.fromValue = @1; breath.toValue = @.94; breath.duration = .95; breath.autoreverses = YES; breath.repeatCount = HUGE_VALF;
+        [throbber.layer addAnimation:breath forKey:@"airdeck.loading.breath"];
+    }
+    UIStackView *splash = stack(UILayoutConstraintAxisVertical, 22, @[throbber, stack(UILayoutConstraintAxisHorizontal, 10, @[turning, self.doing])]);
     splash.alignment = UIStackViewAlignmentCenter;
     self.splash = splash;
     [self.scroll addSubview:self.content];
@@ -303,9 +335,7 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
     if (!self.contentWidth) return;
     CGFloat available = MAX(0, self.view.safeAreaLayoutGuide.layoutFrame.size.width - 48);
     BOOL dashboard = [self page] == HOME;
-    BOOL regular = self.traitCollection.horizontalSizeClass == UIUserInterfaceSizeClassRegular;
-    BOOL landscape = self.view.bounds.size.width > self.view.bounds.size.height;
-    self.contentWidth.constant = MIN(available, dashboard && (regular || landscape) ? 1040 : 520);
+    self.contentWidth.constant = dashboard ? self.scroll.bounds.size.width : MIN(available, 520);
 }
 - (void)viewWillTransitionToSize:(CGSize)size withTransitionCoordinator:(id<UIViewControllerTransitionCoordinator>)coordinator {
     [super viewWillTransitionToSize:size withTransitionCoordinator:coordinator];
@@ -397,61 +427,63 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
 }
 - (void)chooseTab:(NSString *)tab {
     if ([self.selectedTab isEqualToString:tab]) return;
-    self.selectedTab = tab;
-    self.drawn = nil;
-    [self refresh];
+    void (^change)(void) = ^{
+        self.selectedTab = tab;
+        self.drawn = nil;
+        [self refresh];
+    };
+    if (UIAccessibilityIsReduceMotionEnabled()) change();
+    else [UIView transitionWithView:self.scroll duration:.24 options:UIViewAnimationOptionTransitionCrossDissolve | UIViewAnimationOptionAllowAnimatedContent animations:change completion:nil];
 }
 - (UIView *)tabNavigation {
     static NSDictionary<NSString *, NSArray<NSString *> *> *tabs;
     if (!tabs) tabs = @{
         @"steam": @[@"Steam", @"gamecontroller.fill"], @"games": @[@"Games", @"gamecontroller.fill"],
         @"frozen": @[@"Frozen", @"snowflake"], @"downloads": @[@"Downloads", @"arrow.down.circle"], @"setup": @[@"Setup", @"gearshape"],
+        @"input": @[@"Input", @"gamecontroller"],
         @"updates": @[@"Updates", @"arrow.clockwise"], @"stores": @[@"Stores", @"bag"], @"recomps": @[@"Recomps", @"sparkles"],
         @"soundtracks": @[@"Soundtracks", @"music.note"], @"components": @[@"Components", @"shippingbox"], @"storage": @[@"Storage", @"internaldrive"],
         @"sync": @[@"Sync", @"arrow.triangle.2.circlepath"], @"decky": @[@"Decky", @"puzzlepiece.extension"], @"boot-movies": @[@"Boot movies", @"film"],
         @"npu": @[@"NPU", @"cpu"], @"companions": @[@"Companions", @"rectangle.on.rectangle"], @"nexus": @[@"Nexus", @"person.3"],
         @"android-apps": @[@"Android apps", @"apps.iphone"], @"agent": @[@"Agent", @"bubble.left.and.bubble.right"],
     };
-    BOOL landscape = self.view.bounds.size.width >= 650 && self.view.bounds.size.width > self.view.bounds.size.height;
     UIScrollView *scroll = [UIScrollView new];
     scroll.showsHorizontalScrollIndicator = NO;
-    scroll.showsVerticalScrollIndicator = landscape;
-    scroll.alwaysBounceHorizontal = !landscape;
-    scroll.alwaysBounceVertical = landscape;
-    UIStackView *items = stack(landscape ? UILayoutConstraintAxisVertical : UILayoutConstraintAxisHorizontal, 8, @[]);
+    scroll.showsVerticalScrollIndicator = NO;
+    scroll.alwaysBounceVertical = YES;
+    UIStackView *items = stack(UILayoutConstraintAxisVertical, 6, @[]);
+    items.alignment = UIStackViewAlignmentFill;
     items.translatesAutoresizingMaskIntoConstraints = NO;
     [scroll addSubview:items];
-    NSMutableArray<NSLayoutConstraint *> *constraints = [NSMutableArray arrayWithArray:@[
+    [NSLayoutConstraint activateConstraints:@[
         [items.leadingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.leadingAnchor],
         [items.trailingAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.trailingAnchor],
         [items.topAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.topAnchor],
         [items.bottomAnchor constraintEqualToAnchor:scroll.contentLayoutGuide.bottomAnchor],
+        [items.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor],
     ]];
-    if (landscape) [constraints addObject:[items.widthAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.widthAnchor]];
-    else {
-        [constraints addObject:[items.heightAnchor constraintEqualToAnchor:scroll.frameLayoutGuide.heightAnchor]];
-        [constraints addObject:[items.widthAnchor constraintGreaterThanOrEqualToAnchor:scroll.frameLayoutGuide.widthAnchor]];
-    }
-    [NSLayoutConstraint activateConstraints:constraints];
+    CGFloat itemHeight = MAX(52, MIN(68, self.view.bounds.size.height * .085));
     for (NSString *key in FRONTEND_TABS) {
         NSArray<NSString *> *definition = tabs[key];
         BOOL active = [self.selectedTab isEqualToString:key];
         UIButtonConfiguration *look = UIButtonConfiguration.tintedButtonConfiguration;
         look.title = definition[0];
         look.image = [UIImage systemImageNamed:definition[1]];
-        look.imagePadding = 6;
-        look.cornerStyle = UIButtonConfigurationCornerStyleCapsule;
-        look.contentInsets = NSDirectionalEdgeInsetsMake(landscape ? 7 : 8, 12, landscape ? 7 : 8, 12);
-        look.baseBackgroundColor = active ? BLUE : CARD;
-        look.baseForegroundColor = active ? UIColor.whiteColor : SOFT;
+        look.imagePlacement = NSDirectionalRectEdgeTop;
+        look.imagePadding = 5;
+        look.cornerStyle = UIButtonConfigurationCornerStyleFixed;
+        look.contentInsets = NSDirectionalEdgeInsetsMake(7, 2, 7, 2);
+        look.baseBackgroundColor = active ? rgb(0x152A43) : UIColor.clearColor;
+        look.baseForegroundColor = active ? BLUE : SOFT;
         UIButton *button = [UIButton buttonWithConfiguration:look primaryAction:nil];
+        pressMotion(button);
         NSString *chosen = [key copy];
         [button addAction:[UIAction actionWithHandler:^(UIAction *action) { [self chooseTab:chosen]; }]
          forControlEvents:UIControlEventTouchUpInside];
+        [button.heightAnchor constraintGreaterThanOrEqualToConstant:itemHeight].active = YES;
         [items addArrangedSubview:button];
     }
     scroll.translatesAutoresizingMaskIntoConstraints = NO;
-    [scroll.heightAnchor constraintEqualToConstant:landscape ? 220 : 46].active = YES;
     return scroll;
 }
 - (void)drawSelectedTab {
@@ -481,12 +513,25 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
             row(nil, @"Unlock method", @"AirDeck or StikDebug", menu(@[[UIAction actionWithTitle:@"AirDeck" image:nil identifier:nil handler:^(UIAction *a) { [self useOwn:true]; }], [UIAction actionWithTitle:@"StikDebug" image:nil identifier:nil handler:^(UIAction *a) { [self useOwn:false]; }]])),
             row(nil, @"Control size", nil, pick(@"controlsSize", @[@"Small", @"Medium", @"Large"], @[@.85, @1, @1.15])),
             row(nil, @"Control visibility", nil, pick(@"controlsAlpha", @[@"Faint", @"Medium", @"Strong"], @[@.35, @.6, @.9])),
+            row(nil, @"Controller stick dead zone", @"Reduce drift near the center", pick(@"controlsDeadZone", @[@"Off", @"5%", @"10%", @"15%"], @[@0, @.05, @.10, @.15])),
             row(nil, @"Right trackpad instead of stick", nil, toggle(@"controlsTrackpad")),
             row(nil, @"Back buttons", nil, toggle(@"controlsBack")),
             row(nil, @"Vibrate when touched", nil, toggle(@"controlsTap")),
             row(nil, @"Controller rumble", nil, toggle(@"controlsRumble")),
         ]];
         if ([tab isEqualToString:@"setup"]) {
+            NSMutableArray<UIMenuElement *> *colors = [NSMutableArray new];
+            NSArray<NSString *> *names = @[@"Steam blue", @"Violet", @"Green", @"Amber"];
+            for (NSInteger i = 0; i < names.count; i++) {
+                UIAction *choice = [UIAction actionWithTitle:names[i] image:nil identifier:nil handler:^(UIAction *a) {
+                    [SAVED setInteger:i forKey:@"launcherAccent"];
+                    self.drawn = nil;
+                    [self refresh];
+                }];
+                choice.state = [SAVED integerForKey:@"launcherAccent"] == i ? UIMenuElementStateOn : UIMenuElementStateOff;
+                [colors addObject:choice];
+            }
+            [rows addObject:row(nil, @"Launcher accent", @"Choose the interface highlight color", menu(colors))];
             UIButton *pairButton = [self link:unlock_paired() ? @"Review" : @"Pair" does:^{ [self pair]; }];
             [rows addObject:row(symbol(@"iphone.gen3.radiowaves.left.and.right", 20, BLUE), @"Developer Mode pairing", @"Pair this iPhone once from iOS Settings using Developer Mode.", pairButton)];
             UIButton *share = [self link:@"Share" does:^{ [self shareLog]; }];
@@ -506,19 +551,20 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
     if ([tab isEqualToString:@"downloads"] || [tab isEqualToString:@"updates"] || [tab isEqualToString:@"components"] || [tab isEqualToString:@"storage"]) {
         NSString *steam = valve_here() ? @"Installed" : @"Not installed";
         NSString *windows = windows_here() ? @"Installed" : @"Not installed";
-        NSArray<UIView *> *rows = @[
+        NSMutableArray<UIView *> *rows = [NSMutableArray arrayWithArray:@[
             row(symbol(@"checkmark.seal", 20, BLUE), @"Valve Steam client", steam, nil),
             row(symbol(@"shippingbox", 20, BLUE), @"Proton / Windows runtime", windows, nil),
             row(nil, @"Updates", @"Runtime bundle updates are checked as part of the iOS app's Steam startup flow.", nil),
-        ];
+        ]];
+        if ([tab isEqualToString:@"components"]) [rows addObject:row(symbol(@"waveform.path.ecg", 20, BLUE), @"Performance HUD", @"AirDeck can show frame rate, frame times, CPU/GPU load, memory and battery. iOS does not expose device temperature or clock readings.", nil)];
         NSString *title = [tab isEqualToString:@"downloads"] ? @"Downloads" : [tab isEqualToString:@"updates"] ? @"Updates" : [tab isEqualToString:@"storage"] ? @"Installed components & storage" : @"Compatibility components";
         [self add:[self homeSection:title rows:rows] space:12];
         return;
     }
     NSDictionary<NSString *, NSArray<NSString *> *> *info = @{
-        @"steam": @[@"Steam", @"Continue to Valve's Steam library, Store, Downloads, soundtrack player, community and cloud saves."],
+        @"steam": @[@"Steam", @"Valve's client provides Big Picture, Steam Input, cloud saves, achievements and Remote Play. AirDeck supplies the iOS runtime and Proton."],
         @"frozen": @[@"Frozen apps", @"Android process freezing relies on Android system services. iOS suspends apps under its own lifecycle rules, so this feature cannot be reproduced as an iOS app control."],
-        @"stores": @[@"Stores", @"The Steam Store is available inside Valve's client. Android third-party store connectors require Android-specific install and permission services."],
+        @"stores": @[@"Stores", @"Steam is integrated through Valve's client. GOG, Epic, Xbox, Battle.net, Amazon, itch.io, Game Jolt, EA, Ubisoft and Rockstar libraries are not connected here; Windows games can be imported from Files."],
         @"recomps": @[@"Recommendations", @"Steam recommendations and discovery are available in the Steam client. Android device-specific recommendation sources are not available in this iOS build."],
         @"soundtracks": @[@"Soundtracks", @"Steam soundtrack management is provided by Valve's Steam client; the iOS app does not maintain a separate soundtrack library."],
         @"sync": @[@"Sync", @"Steam Cloud sync remains managed by Steam. Android file-sync and background transfer services are not used by the iOS runtime."],
@@ -532,46 +578,222 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
     };
     NSArray<NSString *> *copy = info[tab] ?: info[@"steam"];
     [self add:[self homeSection:copy[0] rows:@[row(symbol(@"info.circle", 20, BLUE), copy[0], copy[1], nil)]] space:12];
+    if ([tab isEqualToString:@"stores"]) {
+        UIButton *cloud = [self link:@"Open in Safari" does:^{ open_page(@"https://www.xbox.com/play"); }];
+        [self add:card(@[row(symbol(@"cloud", 20, BLUE), @"Xbox Cloud Gaming", @"Opens the Xbox web player outside AirDeck.", cloud)]) space:12];
+    }
     if ([tab isEqualToString:@"steam"] || [tab isEqualToString:@"stores"] || [tab isEqualToString:@"soundtracks"]) {
         [self add:card(@[row(symbol(@"gamecontroller", 20, BLUE), @"Open Steam", @"Your Steam experience remains powered by Valve's client.", nil)]) space:12];
     }
 }
 - (void)drawHome {
     bool own = [self own], off = own && self.vpn == 0;
-    NSString *version = NSBundle.mainBundle.infoDictionary[@"CFBundleShortVersionString"];
-    UIView *brand = stack(UILayoutConstraintAxisHorizontal, 14, @[logo(52), stack(UILayoutConstraintAxisVertical, 1, @[text(@"AirDeck", 26, UIFontWeightBold, UIColor.whiteColor),
-        text([@"Version " stringByAppendingString:version], 13, UIFontWeightRegular, SOFT)])]);
-
+    UIImageView *checking = (UIImageView *)symbol(@"circle.dotted", 20, SOFT);
+    if (!UIAccessibilityIsReduceMotionEnabled()) {
+        CABasicAnimation *turn = [CABasicAnimation animationWithKeyPath:@"transform.rotation.z"];
+        turn.fromValue = @0; turn.toValue = @(M_PI * 2); turn.duration = 1.9; turn.repeatCount = HUGE_VALF;
+        [checking.layer addAnimation:turn forKey:@"airdeck.waiting.turn"];
+    }
     UIView *state = !own ? row(symbol(@"lock.open", 20, BLUE), @"StikDebug unlocks the app", @"Its VPN has to be on", nil)
         : off ? row(symbol(@"exclamationmark.circle.fill", 20, AMBER), @"The VPN is off", @"Turn it on in Clash Mi, with the AirDeck profile.", nil)
         : self.vpn == 1 ? row(symbol(@"checkmark.circle.fill", 20, GOOD), @"Ready to play", @"The iOS runtime and Steam library are ready.", nil)
-        : row(symbol(@"circle.dotted", 20, SOFT), @"Checking readiness", @"AirDeck is checking the unlock connection.", nil);
+        : row(checking, @"Checking readiness", @"AirDeck is checking the unlock connection.", nil);
     UIView *status = card(@[state]);
-    UIView *navigation = [self tabNavigation];
+    status.backgroundColor = [UIColor colorWithWhite:0 alpha:.48];
+    status.layer.cornerRadius = 14;
+    status.clipsToBounds = YES;
 
-    BOOL landscape = self.view.bounds.size.width >= 650 && self.view.bounds.size.width > self.view.bounds.size.height;
-    if (landscape) {
-        UIStackView *left = stack(UILayoutConstraintAxisVertical, 16, @[brand, status, navigation]);
-        UIStackView *right = stack(UILayoutConstraintAxisVertical, 12, @[]);
-        UIStackView *columns = stack(UILayoutConstraintAxisHorizontal, 24, @[left, right]);
-        columns.alignment = UIStackViewAlignmentTop;
-        [left.widthAnchor constraintEqualToAnchor:columns.widthAnchor multiplier:.34].active = YES;
-        [self add:columns space:12];
-        self.drawing = right;
-        [self drawSelectedTab];
-        self.drawing = nil;
-    } else {
-        [self add:brand space:20];
-        [self add:status space:16];
-        [self add:navigation space:12];
-        [self drawSelectedTab];
-    }
-    if (self.broken) return;
-    [self.bottom addArrangedSubview:[self button:off ? @"Turn on the VPN" : @"Start Steam" does:^{
+    CGFloat screenWidth = MAX(1, self.view.bounds.size.width);
+    CGFloat screenHeight = MAX(1, self.view.bounds.size.height);
+    CGFloat sidebarWidth = MAX(74, MIN(150, screenWidth * .12));
+    CGFloat markSize = MAX(32, MIN(46, sidebarWidth * .38));
+    CGFloat resumeHeight = MAX(78, MIN(108, screenHeight * .15));
+
+    UIView *launcher = [UIView new];
+    launcher.backgroundColor = BACK;
+    [self add:launcher space:0];
+    [launcher.widthAnchor constraintEqualToAnchor:self.content.widthAnchor].active = YES;
+    [launcher.heightAnchor constraintEqualToAnchor:self.scroll.frameLayoutGuide.heightAnchor constant:-32].active = YES;
+
+    UIView *sidebar = [UIView new];
+    sidebar.backgroundColor = rgb(0x0C0E11);
+    [launcher addSubview:sidebar];
+    sidebar.translatesAutoresizingMaskIntoConstraints = NO;
+    [NSLayoutConstraint activateConstraints:@[
+        [sidebar.leadingAnchor constraintEqualToAnchor:launcher.leadingAnchor],
+        [sidebar.topAnchor constraintEqualToAnchor:launcher.topAnchor],
+        [sidebar.bottomAnchor constraintEqualToAnchor:launcher.bottomAnchor],
+        [sidebar.widthAnchor constraintEqualToConstant:sidebarWidth],
+    ]];
+
+    UIImageView *mark = (UIImageView *)logo(markSize);
+    mark.translatesAutoresizingMaskIntoConstraints = NO;
+    [sidebar addSubview:mark];
+    [NSLayoutConstraint activateConstraints:@[
+        [mark.topAnchor constraintEqualToAnchor:sidebar.topAnchor constant:14],
+        [mark.centerXAnchor constraintEqualToAnchor:sidebar.centerXAnchor],
+        [mark.widthAnchor constraintEqualToConstant:markSize],
+        [mark.heightAnchor constraintEqualToConstant:markSize],
+    ]];
+
+    UIScrollView *navigation = (UIScrollView *)[self tabNavigation];
+    [sidebar addSubview:navigation];
+    UIView *resume = [UIView new];
+    resume.backgroundColor = rgb(0x123628);
+    resume.layer.cornerRadius = 16;
+    resume.clipsToBounds = YES;
+    [sidebar addSubview:resume];
+
+    UIView *resumeDot = [UIView new];
+    resumeDot.backgroundColor = GOOD;
+    resumeDot.layer.cornerRadius = 5;
+    resumeDot.layer.shadowColor = GOOD.CGColor;
+    resumeDot.layer.shadowOpacity = .65;
+    resumeDot.layer.shadowRadius = 6;
+    resumeDot.layer.shadowOffset = CGSizeZero;
+    [resumeDot.widthAnchor constraintEqualToConstant:10].active = YES;
+    [resumeDot.heightAnchor constraintEqualToConstant:10].active = YES;
+    UIStackView *resumeText = stack(UILayoutConstraintAxisVertical, 3, @[
+        text(@"Resume", 14, UIFontWeightSemibold, UIColor.whiteColor),
+        text(@"Steam", 13, UIFontWeightRegular, SOFT),
+    ]);
+    resumeText.alignment = UIStackViewAlignmentCenter;
+    UIStackView *resumeContents = stack(UILayoutConstraintAxisVertical, 8, @[resumeDot, resumeText]);
+    resumeContents.alignment = UIStackViewAlignmentCenter;
+    resumeContents.translatesAutoresizingMaskIntoConstraints = NO;
+    [resume addSubview:resumeContents];
+    resume.translatesAutoresizingMaskIntoConstraints = NO;
+    navigation.translatesAutoresizingMaskIntoConstraints = NO;
+    [NSLayoutConstraint activateConstraints:@[
+        [navigation.leadingAnchor constraintEqualToAnchor:sidebar.leadingAnchor constant:5],
+        [navigation.trailingAnchor constraintEqualToAnchor:sidebar.trailingAnchor constant:-5],
+        [navigation.topAnchor constraintEqualToAnchor:mark.bottomAnchor constant:12],
+        [navigation.bottomAnchor constraintEqualToAnchor:resume.topAnchor constant:-12],
+        [resume.leadingAnchor constraintEqualToAnchor:sidebar.leadingAnchor constant:10],
+        [resume.trailingAnchor constraintEqualToAnchor:sidebar.trailingAnchor constant:-10],
+        [resume.bottomAnchor constraintEqualToAnchor:sidebar.bottomAnchor constant:-10],
+        [resume.heightAnchor constraintEqualToConstant:resumeHeight],
+        [resumeContents.centerXAnchor constraintEqualToAnchor:resume.centerXAnchor],
+        [resumeContents.centerYAnchor constraintEqualToAnchor:resume.centerYAnchor],
+    ]];
+
+    UIView *hero = [UIView new];
+    hero.backgroundColor = rgb(0x34383E);
+    [launcher addSubview:hero];
+    hero.translatesAutoresizingMaskIntoConstraints = NO;
+    [NSLayoutConstraint activateConstraints:@[
+        [hero.leadingAnchor constraintEqualToAnchor:sidebar.trailingAnchor],
+        [hero.trailingAnchor constraintEqualToAnchor:launcher.trailingAnchor],
+        [hero.topAnchor constraintEqualToAnchor:launcher.topAnchor],
+        [hero.bottomAnchor constraintEqualToAnchor:launcher.bottomAnchor],
+    ]];
+
+    UIView *shade = [UIView new];
+    shade.backgroundColor = [UIColor colorWithWhite:0 alpha:.34];
+    [hero addSubview:shade];
+    shade.translatesAutoresizingMaskIntoConstraints = NO;
+    [NSLayoutConstraint activateConstraints:@[
+        [shade.leadingAnchor constraintEqualToAnchor:hero.leadingAnchor], [shade.trailingAnchor constraintEqualToAnchor:hero.trailingAnchor],
+        [shade.topAnchor constraintEqualToAnchor:hero.topAnchor], [shade.bottomAnchor constraintEqualToAnchor:hero.bottomAnchor],
+    ]];
+
+    CGFloat heroWidth = MAX(1, screenWidth - sidebarWidth);
+    CGFloat edge = MAX(18, MIN(48, heroWidth * .052));
+    CGFloat gearSize = MAX(48, MIN(60, heroWidth * .16));
+    CGFloat playWidth = MAX(136, MIN(236, heroWidth - 2 * edge - gearSize - 12));
+    CGFloat lowerInset = MAX(26, MIN(72, screenHeight * .09));
+    UILabel *title = text(@"Steam", MAX(34, MIN(64, heroWidth * .055)), UIFontWeightBold, UIColor.whiteColor);
+    title.adjustsFontSizeToFitWidth = YES;
+    title.minimumScaleFactor = .72;
+    title.numberOfLines = 1;
+
+    UIButtonConfiguration *playLook = UIButtonConfiguration.filledButtonConfiguration;
+    playLook.title = off ? @"Turn on VPN" : @"Play Steam";
+    playLook.image = [UIImage systemImageNamed:off ? @"arrow.clockwise" : @"play.fill"];
+    playLook.imagePlacement = NSDirectionalRectEdgeLeading;
+    playLook.imagePadding = 11;
+    playLook.contentInsets = NSDirectionalEdgeInsetsMake(12, 16, 12, 16);
+    playLook.baseBackgroundColor = UIColor.whiteColor;
+    playLook.baseForegroundColor = rgb(0x111315);
+    playLook.cornerStyle = UIButtonConfigurationCornerStyleFixed;
+    UIButton *play = [UIButton buttonWithConfiguration:playLook primaryAction:nil];
+    [play addAction:[UIAction actionWithHandler:^(UIAction *action) {
         if (off) open_page(@"clashmi://connect");
         else { self.problem = nil; [self go:true]; [self ask]; }
-    }]];
-    if (off) [self.bottom addArrangedSubview:[self link:@"Add the profile again" does:^{ [self addProfile]; }]];
+    }] forControlEvents:UIControlEventTouchUpInside];
+    pressMotion(play);
+    [play.widthAnchor constraintEqualToConstant:playWidth].active = YES;
+    [play.heightAnchor constraintEqualToConstant:58].active = YES;
+
+    UIButtonConfiguration *settingsLook = UIButtonConfiguration.tintedButtonConfiguration;
+    settingsLook.image = [UIImage systemImageNamed:@"gearshape.fill"];
+    settingsLook.baseBackgroundColor = [UIColor colorWithWhite:1 alpha:.08];
+    settingsLook.baseForegroundColor = UIColor.whiteColor;
+    settingsLook.cornerStyle = UIButtonConfigurationCornerStyleFixed;
+    settingsLook.contentInsets = NSDirectionalEdgeInsetsZero;
+    settingsLook.background.strokeColor = [UIColor colorWithWhite:1 alpha:.20];
+    settingsLook.background.strokeWidth = 1;
+    UIButton *settings = [UIButton buttonWithConfiguration:settingsLook primaryAction:nil];
+    [settings addAction:[UIAction actionWithHandler:^(UIAction *action) { [self chooseTab:@"setup"]; }]
+     forControlEvents:UIControlEventTouchUpInside];
+    pressMotion(settings);
+    [settings.widthAnchor constraintEqualToConstant:gearSize].active = YES;
+    [settings.heightAnchor constraintEqualToConstant:58].active = YES;
+
+    UIStackView *actions = stack(UILayoutConstraintAxisHorizontal, 12, @[play, settings]);
+    actions.alignment = UIStackViewAlignmentCenter;
+    UIStackView *cta = stack(UILayoutConstraintAxisVertical, 6, @[actions]);
+    cta.alignment = UIStackViewAlignmentLeading;
+    if (off) [cta addArrangedSubview:[self link:@"Add the profile again" does:^{ [self addProfile]; }]];
+    cta.hidden = self.broken;
+    cta.translatesAutoresizingMaskIntoConstraints = NO;
+    [hero addSubview:cta];
+
+    status.translatesAutoresizingMaskIntoConstraints = NO;
+    [hero addSubview:status];
+    [status setContentHuggingPriority:UILayoutPriorityRequired forAxis:UILayoutConstraintAxisHorizontal];
+    [NSLayoutConstraint activateConstraints:@[
+        [status.topAnchor constraintEqualToAnchor:hero.topAnchor constant:MAX(12, screenHeight * .025)],
+        [status.trailingAnchor constraintEqualToAnchor:hero.trailingAnchor constant:-edge],
+        [status.leadingAnchor constraintGreaterThanOrEqualToAnchor:hero.leadingAnchor constant:edge],
+        [status.widthAnchor constraintLessThanOrEqualToAnchor:hero.widthAnchor multiplier:.76],
+        [cta.leadingAnchor constraintEqualToAnchor:hero.leadingAnchor constant:edge],
+        [cta.bottomAnchor constraintEqualToAnchor:hero.bottomAnchor constant:-lowerInset],
+        [cta.trailingAnchor constraintLessThanOrEqualToAnchor:hero.trailingAnchor constant:-edge],
+    ]];
+
+    if ([self.selectedTab isEqualToString:@"steam"]) {
+        title.translatesAutoresizingMaskIntoConstraints = NO;
+        [hero addSubview:title];
+        [NSLayoutConstraint activateConstraints:@[
+            [title.leadingAnchor constraintEqualToAnchor:hero.leadingAnchor constant:edge],
+            [title.trailingAnchor constraintLessThanOrEqualToAnchor:hero.trailingAnchor constant:-edge],
+            [title.bottomAnchor constraintEqualToAnchor:cta.topAnchor constant:-16],
+        ]];
+    } else {
+        UIScrollView *sectionScroll = [UIScrollView new];
+        sectionScroll.showsVerticalScrollIndicator = NO;
+        sectionScroll.alwaysBounceVertical = YES;
+        UIStackView *details = stack(UILayoutConstraintAxisVertical, 12, @[]);
+        details.translatesAutoresizingMaskIntoConstraints = NO;
+        [sectionScroll addSubview:details];
+        sectionScroll.translatesAutoresizingMaskIntoConstraints = NO;
+        [hero addSubview:sectionScroll];
+        [NSLayoutConstraint activateConstraints:@[
+            [details.leadingAnchor constraintEqualToAnchor:sectionScroll.contentLayoutGuide.leadingAnchor],
+            [details.trailingAnchor constraintEqualToAnchor:sectionScroll.contentLayoutGuide.trailingAnchor],
+            [details.topAnchor constraintEqualToAnchor:sectionScroll.contentLayoutGuide.topAnchor],
+            [details.bottomAnchor constraintEqualToAnchor:sectionScroll.contentLayoutGuide.bottomAnchor],
+            [details.widthAnchor constraintEqualToAnchor:sectionScroll.frameLayoutGuide.widthAnchor],
+            [sectionScroll.leadingAnchor constraintEqualToAnchor:hero.leadingAnchor constant:edge],
+            [sectionScroll.trailingAnchor constraintEqualToAnchor:hero.trailingAnchor constant:-edge],
+            [sectionScroll.topAnchor constraintEqualToAnchor:hero.topAnchor constant:MAX(74, screenHeight * .12)],
+            [sectionScroll.bottomAnchor constraintEqualToAnchor:cta.topAnchor constant:-18],
+        ]];
+        self.drawing = details;
+        [self drawSelectedTab];
+        self.drawing = nil;
+    }
 }
 
 // Doing
@@ -707,7 +929,7 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
 @end
 @implementation Shell
 - (BOOL)application:(UIApplication *)a didFinishLaunchingWithOptions:(NSDictionary *)o {
-    [SAVED registerDefaults:@{@"controlsInGames": @YES, @"controlsInSteam": @NO, @"controlsSize": @1, @"controlsAlpha": @.6, @"controlsTap": @YES, @"controlsRumble": @YES}];
+    [SAVED registerDefaults:@{@"controlsInGames": @YES, @"controlsInSteam": @NO, @"controlsSize": @1, @"controlsAlpha": @.6, @"controlsDeadZone": @.08, @"controlsTap": @YES, @"controlsRumble": @YES}];
     self.window = [[UIWindow alloc] initWithFrame:UIScreen.mainScreen.bounds];
     self.window.rootViewController = [Setup new];
     [self.window makeKeyAndVisible];

@@ -5,6 +5,7 @@
 #import <GameController/GameController.h>
 #import <UIKit/UIKit.h>
 #include <pthread.h>
+#include <math.h>
 #include "../wine/Pads.h"
 
 #define EX __attribute__((visibility("default")))
@@ -103,6 +104,10 @@ EX unsigned pad_wait(unsigned seen, int ms) {
 // Real controllers. Steam has them from SDL (sdl/build.sh), each as what it is.
 
 static int16_t axis(float v) { return (int16_t)lroundf(MIN(MAX(v, -1), 1) * 32767); }
+static float filtered_axis(float v) {
+    float dead = MIN(MAX([SAVED floatForKey:@"controlsDeadZone"], 0), .45f), magnitude = fabsf(v);
+    return magnitude <= dead ? 0 : copysignf((magnitude - dead) / (1 - dead), v);
+}
 static void read_real(GCExtendedGamepad *g) {
     Pad p = {0};
     struct { GCControllerButtonInput *b; uint32_t bit; } all[] = {
@@ -111,8 +116,8 @@ static void read_real(GCExtendedGamepad *g) {
         {g.dpad.down, PAD_DOWN}, {g.dpad.left, PAD_LEFT}, {g.dpad.right, PAD_RIGHT}, {g.buttonMenu, PAD_MENU}, {g.buttonOptions, PAD_VIEW}, {g.buttonHome, PAD_STEAM}};
     for (size_t i = 0; i < sizeof all / sizeof *all; i++) if (all[i].b.isPressed) p.low |= all[i].bit;
     p.lt = axis(g.leftTrigger.value); p.rt = axis(g.rightTrigger.value);
-    p.lx = axis(g.leftThumbstick.xAxis.value); p.ly = axis(g.leftThumbstick.yAxis.value);
-    p.rx = axis(g.rightThumbstick.xAxis.value); p.ry = axis(g.rightThumbstick.yAxis.value);
+    p.lx = axis(filtered_axis(g.leftThumbstick.xAxis.value)); p.ly = axis(filtered_axis(g.leftThumbstick.yAxis.value));
+    p.rx = axis(filtered_axis(g.rightThumbstick.xAxis.value)); p.ry = axis(filtered_axis(g.rightThumbstick.yAxis.value));
     pthread_mutex_lock(&lock);
     real = p;
     pthread_mutex_unlock(&lock);
@@ -362,7 +367,7 @@ static bool shown(void) { return !keyboard && [SAVED boolForKey:place()]; }
         }
         if (c.kind == STICK) {
             c.knob.position = CGPointMake(c.at.x + c.value.x * c.size.width * .32, c.at.y - c.value.y * c.size.height * .32);
-            if (c.right) { p.rx = axis(c.value.x); p.ry = axis(c.value.y); } else { p.lx = axis(c.value.x); p.ly = axis(c.value.y); }
+            if (c.right) { p.rx = axis(filtered_axis(c.value.x)); p.ry = axis(filtered_axis(c.value.y)); } else { p.lx = axis(filtered_axis(c.value.x)); p.ly = axis(filtered_axis(c.value.y)); }
             if (held && c.click) p.low |= c.low;
         }
         if (c.kind == TRACKPAD && held) {
