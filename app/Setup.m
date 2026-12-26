@@ -155,7 +155,7 @@ static UIButton *pick(NSString *key, NSArray<NSString *> *names, NSArray<NSNumbe
 typedef enum { STEAM, PAIR, VPN, STIKDEBUG, HOME } Page;
 static NSArray<NSString *> *const FRONTEND_TABS = @[
     @"steam", @"games", @"components", @"setup", @"input", @"frozen", @"downloads", @"updates", @"stores", @"recomps", @"soundtracks",
-    @"storage", @"sync", @"decky", @"boot-movies", @"npu", @"companions", @"nexus", @"android-apps", @"agent",
+    @"storage", @"sync", @"decky", @"boot-movies", @"npu", @"companions", @"vr", @"nexus", @"android-apps", @"agent",
 ];
 
 @interface Setup : UIViewController
@@ -444,7 +444,7 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
         @"updates": @[@"Updates", @"arrow.clockwise"], @"stores": @[@"Stores", @"bag"], @"recomps": @[@"Recomps", @"sparkles"],
         @"soundtracks": @[@"Soundtracks", @"music.note"], @"components": @[@"Components", @"shippingbox"], @"storage": @[@"Storage", @"internaldrive"],
         @"sync": @[@"Sync", @"arrow.triangle.2.circlepath"], @"decky": @[@"Decky", @"puzzlepiece.extension"], @"boot-movies": @[@"Boot movies", @"film"],
-        @"npu": @[@"NPU", @"cpu"], @"companions": @[@"Companions", @"rectangle.on.rectangle"], @"nexus": @[@"Nexus", @"person.3"],
+        @"npu": @[@"NPU", @"cpu"], @"companions": @[@"Companions", @"rectangle.on.rectangle"], @"vr": @[@"VR & tracking", @"viewfinder"], @"nexus": @[@"Nexus", @"person.3"],
         @"android-apps": @[@"Android apps", @"apps.iphone"], @"agent": @[@"Agent", @"bubble.left.and.bubble.right"],
     };
     UIScrollView *scroll = [UIScrollView new];
@@ -514,6 +514,7 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
             row(nil, @"Control size", nil, pick(@"controlsSize", @[@"Small", @"Medium", @"Large"], @[@.85, @1, @1.15])),
             row(nil, @"Control visibility", nil, pick(@"controlsAlpha", @[@"Faint", @"Medium", @"Strong"], @[@.35, @.6, @.9])),
             row(nil, @"Controller stick dead zone", @"Reduce drift near the center", pick(@"controlsDeadZone", @[@"Off", @"5%", @"10%", @"15%"], @[@0, @.05, @.10, @.15])),
+            row(nil, @"Controller gyro aiming", @"Use exposed motion sensors as the right stick while it is centered", toggle(@"controllerGyroAim")),
             row(nil, @"Right trackpad instead of stick", nil, toggle(@"controlsTrackpad")),
             row(nil, @"Back buttons", nil, toggle(@"controlsBack")),
             row(nil, @"Vibrate when touched", nil, toggle(@"controlsTap")),
@@ -571,7 +572,8 @@ static NSArray<NSString *> *const FRONTEND_TABS = @[
         @"decky": @[@"Decky plugins", @"Decky is a Steam Deck/Linux plugin loader and cannot run inside this iOS app."],
         @"boot-movies": @[@"Boot movies", @"Steam Deck boot animations and Android boot-movie installation are not supported by iOS."],
         @"npu": @[@"NPU", @"The Android NPU driver and device-tuning controls are platform-specific. This iOS build retains its Metal-based graphics compatibility path."],
-        @"companions": @[@"Companions", @"Android companion-device and Quest features require platform services that this iOS target does not include."],
+        @"companions": @[@"Companions", @"Android companion-device features are not part of this iOS build. Quest support is deferred until a future Vision Pro / visionOS target."],
+        @"vr": @[@"VR & hand tracking", @"SteamVR needs a headset renderer and tracking bridge that AirDeck does not have. DroidDeck's camera hand tracking uses Android CameraX and MediaPipe; the Joy-Con is a Bluetooth IMU controller, not the hand-tracking camera. iOS does not expose the Joy-Con IR camera through GameController. Quest integration is deferred for a future Vision Pro / visionOS target. Controllers that expose GCMotion can use the optional gyro-aim setting."],
         @"nexus": @[@"Nexus Mods", @"Nexus Mods integration is not currently implemented in the iOS app. The existing Steam/Proton compatibility workflow is unchanged."],
         @"android-apps": @[@"Android apps", @"Android APK installation and Android home-screen integration cannot be used on iPhone or iPad."],
         @"agent": @[@"Agent", @"The Android agent/companion service depends on Android background and accessibility APIs and is not included in the iOS target."],

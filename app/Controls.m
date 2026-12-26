@@ -108,6 +108,10 @@ static float filtered_axis(float v) {
     float dead = MIN(MAX([SAVED floatForKey:@"controlsDeadZone"], 0), .45f), magnitude = fabsf(v);
     return magnitude <= dead ? 0 : copysignf((magnitude - dead) / (1 - dead), v);
 }
+static float gyro_axis(float rate) {
+    float magnitude = fabsf(rate);
+    return magnitude <= .035f ? 0 : copysignf(MIN((magnitude - .035f) * .55f, 1), rate);
+}
 static void read_real(GCExtendedGamepad *g) {
     Pad p = {0};
     struct { GCControllerButtonInput *b; uint32_t bit; } all[] = {
@@ -118,6 +122,13 @@ static void read_real(GCExtendedGamepad *g) {
     p.lt = axis(g.leftTrigger.value); p.rt = axis(g.rightTrigger.value);
     p.lx = axis(filtered_axis(g.leftThumbstick.xAxis.value)); p.ly = axis(filtered_axis(g.leftThumbstick.yAxis.value));
     p.rx = axis(filtered_axis(g.rightThumbstick.xAxis.value)); p.ry = axis(filtered_axis(g.rightThumbstick.yAxis.value));
+    if ([SAVED boolForKey:@"controllerGyroAim"] && fabsf(g.rightThumbstick.xAxis.value) < .12f && fabsf(g.rightThumbstick.yAxis.value) < .12f) {
+        GCMotion *motion = g.controller.motion;
+        if (motion && motion.hasRotationRate) {
+            GCRotationRate rate = motion.rotationRate;
+            p.rx = axis(gyro_axis(-rate.y)); p.ry = axis(gyro_axis(rate.x));
+        }
+    }
     pthread_mutex_lock(&lock);
     real = p;
     pthread_mutex_unlock(&lock);
@@ -129,6 +140,20 @@ static void follow(GCController *c) {
     g.buttonMenu.preferredSystemGestureState = GCSystemGestureStateDisabled;
     g.buttonOptions.preferredSystemGestureState = GCSystemGestureStateDisabled;
     g.valueChangedHandler = ^(GCExtendedGamepad *now, GCControllerElement *e) { read_real(now); };
+    GCMotion *motion = c.motion;
+    if (motion) {
+        if (motion.sensorsRequireManualActivation) motion.sensorsActive = [SAVED boolForKey:@"controllerGyroAim"];
+        __weak GCExtendedGamepad *weakGamepad = g;
+        motion.valueChangedHandler = ^(GCMotion *changed) { if (weakGamepad) read_real(weakGamepad); };
+    }
+    read_real(g);
+}
+EX void controls_set_motion_enabled(bool enabled) {
+    for (GCController *c in GCController.controllers) {
+        GCMotion *motion = c.motion;
+        if (motion && motion.sensorsRequireManualActivation) motion.sensorsActive = enabled;
+        if (c.extendedGamepad) read_real(c.extendedGamepad);
+    }
 }
 static bool has_real(void) {
     for (GCController *c in GCController.controllers) if (c.extendedGamepad) return true;
@@ -239,14 +264,19 @@ static bool shown(void) { return !keyboard && [SAVED boolForKey:place()]; }
         return a;
     };
     UIAction *(^option)(NSString *, NSString *) = ^(NSString *title, NSString *key) {
-        UIAction *a = [UIAction actionWithTitle:title image:nil identifier:nil handler:^(UIAction *x) { [SAVED setBool:![SAVED boolForKey:key] forKey:key]; [self rebuild]; }];
+        UIAction *a = [UIAction actionWithTitle:title image:nil identifier:nil handler:^(UIAction *x) {
+            bool enabled = ![SAVED boolForKey:key];
+            [SAVED setBool:enabled forKey:key];
+            if ([key isEqualToString:@"controllerGyroAim"]) controls_set_motion_enabled(enabled);
+            [self rebuild];
+        }];
         a.state = [SAVED boolForKey:key] ? UIMenuElementStateOn : UIMenuElementStateOff;
         return a;
     };
     return [UIMenu menuWithTitle:@"On-screen controls" children:@[
         [UIMenu menuWithTitle:@"Size" children:@[choice(@"Small", @"controlsSize", .85), choice(@"Medium", @"controlsSize", 1), choice(@"Large", @"controlsSize", 1.15)]],
         [UIMenu menuWithTitle:@"Visibility" children:@[choice(@"Faint", @"controlsAlpha", .35), choice(@"Medium", @"controlsAlpha", .6), choice(@"Strong", @"controlsAlpha", .9)]],
-        option(@"Right trackpad instead of stick", @"controlsTrackpad"), option(@"Back buttons", @"controlsBack"), option(@"Vibrate when touched", @"controlsTap"), option(@"Rumble", @"controlsRumble"),
+        option(@"Controller gyro aiming", @"controllerGyroAim"), option(@"Right trackpad instead of stick", @"controlsTrackpad"), option(@"Back buttons", @"controlsBack"), option(@"Vibrate when touched", @"controlsTap"), option(@"Rumble", @"controlsRumble"),
         [UIMenu menuWithTitle:@"" image:nil identifier:nil options:UIMenuOptionsDisplayInline children:@[option(@"Start Steam when the app opens", @"startAtOnce")]]]];
 }
 - (Control *)add:(Kind)kind title:(NSString *)title low:(uint32_t)low high:(uint32_t)high at:(CGPoint)at size:(CGSize)size {
