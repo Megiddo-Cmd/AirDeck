@@ -428,12 +428,12 @@ static bool shown(void) { return !keyboard && [SAVED boolForKey:place()]; }
     self.keyboardToggle.alpha = keyboardOverlay ? .8 : .45;
     self.keyboardToggle.accessibilityLabel = keyboardOverlay ? @"Hide keyboard overlay" : @"Show keyboard overlay";
     self.keyboardToggle.hidden = !show_game || !controls_to_game();
-    CGSize t = [self.toggle sizeThatFits:all], k = [self.keyboardToggle sizeThatFits:all], b = [self.back sizeThatFits:all];
+    CGSize t = [self.toggle sizeThatFits:all], keyboardSize = [self.keyboardToggle sizeThatFits:all], b = [self.back sizeThatFits:all];
     CGFloat left = MAX(10, self.safeAreaInsets.left + 8), top = MAX(4, self.safeAreaInsets.top) + 6;
     self.toggle.frame = CGRectMake(left, top, t.width, t.height);
-    self.keyboardToggle.frame = CGRectMake(left + t.width + 8, top, k.width, k.height);
+    self.keyboardToggle.frame = CGRectMake(left + t.width + 8, top, keyboardSize.width, keyboardSize.height);
     self.back.hidden = !show_game || game_shown;
-    self.back.frame = CGRectMake(left + t.width + (self.keyboardToggle.hidden ? 8 : k.width + 16), top, b.width, b.height);
+    self.back.frame = CGRectMake(left + t.width + (self.keyboardToggle.hidden ? 8 : keyboardSize.width + 16), top, b.width, b.height);
     [self bringSubviewToFront:self.toggle]; [self bringSubviewToFront:self.keyboardToggle]; [self bringSubviewToFront:self.back];
 }
 - (void)layoutSubviews { [super layoutSubviews]; [self rebuild]; }
