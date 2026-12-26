@@ -413,8 +413,11 @@ static UIView *airdeck_steam_grid(NSArray<NSDictionary *> *games, NSString *sear
 @implementation Setup
 // Setup stays upright; the dashboard can rotate, and Steam stays landscape.
 - (UIInterfaceOrientationMask)supportedInterfaceOrientations {
+    // The dashboard (HOME) follows the device: rotate freely between portrait and both
+    // landscapes. Only while Steam itself is starting is the screen held landscape.
+    // The setup flow stays portrait so its 520pt column is not stretched sideways.
     if (self.starting) return UIInterfaceOrientationMaskLandscape;
-    if ([self page] == HOME) return UIInterfaceOrientationMaskAllButUpsideDown;
+    if ([self page] == HOME) return UIInterfaceOrientationMaskAll;
     return UIInterfaceOrientationMaskPortrait;
 }
 - (BOOL)prefersStatusBarHidden { return YES; }
@@ -443,7 +446,10 @@ static UIView *airdeck_steam_grid(NSArray<NSDictionary *> *games, NSString *sear
     if ((self = [super init])) {
         self.selectedTab = @"steam";
         self.vpn = -1;
-        self.starting = [SAVED boolForKey:@"startAtOnce"] && [self page] == HOME;
+        // Never auto-start Steam on launch: the dashboard is shown first and the user
+        // presses Play. (The old startAtOnce default forced the landscape splash and
+        // launched Steam by itself, which read as "it starts on its own".)
+        self.starting = NO;
     }
     return self;
 }
@@ -737,7 +743,7 @@ static UIView *airdeck_steam_grid(NSArray<NSDictionary *> *games, NSString *sear
     NSInteger count = bar.count;
     BOOL automatic = horizontal || (count > 2 && width < 600 && width / MAX(count, 1) < 96);
     BOOL dropdown = count > 1 && ([layout isEqualToString:@"dropdown"] || ([layout isEqualToString:@"auto"] && automatic) ||
-        ([layout isEqualToString:@"portrait"] && horizontal) || ([layout isEqualToString:@"landscape"] && landscapeRail));
+        ([layout isEqualToString:@"landscape"] && landscapeRail));
     if (dropdown) {  // TabMenu chip naming the shown tab, opening the list
         NSString *key = [self.selectedTab isEqualToString:@"more"] ? @"steam" : (self.selectedTab ?: @"steam");
         if (![airdeck_listed_tabs() containsObject:key]) key = bar.firstObject ?: @"steam";
