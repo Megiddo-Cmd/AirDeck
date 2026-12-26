@@ -41,9 +41,11 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: AirDeck
+      - name: Create checksum
+        run: sha256sum AirDeck.ipa > SHA256SUMS.txt
       - name: Release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           gh release view "$GITHUB_REF_NAME" >/dev/null 2>&1 || gh release create "$GITHUB_REF_NAME" --title "AirDeck ${GITHUB_REF_NAME#v}" --generate-notes
-          gh release upload "$GITHUB_REF_NAME" AirDeck.ipa --clobber
+          gh release upload "$GITHUB_REF_NAME" AirDeck.ipa SHA256SUMS.txt --clobber

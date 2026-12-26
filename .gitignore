@@ -12,6 +12,7 @@
 !/docs/
 !/wine/
 !/tools/
+!/site/
 !/unlock/
 /wine/out/
 __pycache__/
