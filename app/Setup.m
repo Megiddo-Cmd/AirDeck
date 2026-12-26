@@ -204,12 +204,12 @@ static NSArray<NSString *> *airdeck_tab_order(void) {  // NavTabs.arrange()
 static NSSet<NSString *> *airdeck_tab_shelved(void) {
     NSArray *saved = [SAVED arrayForKey:@"navTabShelved"];
     NSSet *dflt = [NSSet setWithArray:@[@"frozen", @"stores", @"recomps", @"soundtracks", @"components", @"files", @"storage", @"sync", @"decky", @"boot-movies", @"npu", @"companions", @"nexus", @"agent"]];
-    return [(saved ? [NSSet setWithArray:saved] : dflt) intersectSet:[NSSet setWithArray:FRONTEND_TABS]];
+    NSMutableSet *shelved = [(saved ? [NSSet setWithArray:saved] : dflt) mutableCopy]; [shelved intersectSet:[NSSet setWithArray:FRONTEND_TABS]]; return shelved;
 }
 static NSSet<NSString *> *airdeck_tab_hidden(void) {
     NSArray *saved = [SAVED arrayForKey:@"navTabHidden"];
     NSSet *dflt = [NSSet setWithArray:@[@"android-apps", @"agent"]];
-    NSMutableSet *h = [[(saved ? [NSSet setWithArray:saved] : dflt) intersectSet:[NSSet setWithArray:FRONTEND_TABS]] mutableCopy];
+    NSMutableSet *h = [(saved ? [NSSet setWithArray:saved] : dflt) mutableCopy]; [h intersectSet:[NSSet setWithArray:FRONTEND_TABS]];
     [h removeObject:@"setup"];  // NavTabs.hideable: setup is never hidden
     return h;
 }
@@ -291,7 +291,7 @@ static NSArray<NSDictionary *> *airdeck_steam_games(void) {
         NSString *apps = [lib stringByAppendingPathComponent:@"steamapps"];
         for (NSString *f in [NSFileManager.defaultManager contentsOfDirectoryAtPath:apps error:nil]) {
             if (!([f hasPrefix:@"appmanifest_"] && [f hasSuffix:@".acf"])) continue;
-            NSString *appid = [[f stringByDeletingPathExtension] substringFromString:[@"appmanifest_" length]];
+            NSString *appid = [[f stringByDeletingPathExtension] substringFromIndex:[@"appmanifest_" length]];
             NSDictionary *acf = airdeck_parse_acf([apps stringByAppendingPathComponent:f]);
             long long state = [acf[@"StateFlags"] longLongValue];
             [games addObject:@{@"appid": appid, @"name": acf[@"name"] ?: appid, @"installdir": acf[@"installdir"] ?: @"",
@@ -834,7 +834,7 @@ static UIView *airdeck_steam_grid(NSArray<NSDictionary *> *games, NSString *sear
         [rows addObject:row(nil, @"Add a non-Steam game", self.copied ?: @"Choose its folder in Files", add)];
         [self add:[self homeSection:@"Games" rows:rows] space:12];
         NSMutableArray *installed = [NSMutableArray new];
-        for (NSDictionary *g in airdeck_steam_games()) if (g[@"installed"].boolValue) [installed addObject:g];
+        for (NSDictionary *g in airdeck_steam_games()) if ([(NSNumber *)g[@"installed"] boolValue]) [installed addObject:g];
         [self add:airdeck_steam_grid(installed, self.searchText) space:12];
         return;
     }
@@ -852,7 +852,7 @@ static UIView *airdeck_steam_grid(NSArray<NSDictionary *> *games, NSString *sear
         ]];
         [self add:card(@[wrap]) space:12];
         NSMutableArray *installed = [NSMutableArray new];
-        for (NSDictionary *g in airdeck_steam_games()) if (g[@"installed"].boolValue) [installed addObject:g];
+        for (NSDictionary *g in airdeck_steam_games()) if ([(NSNumber *)g[@"installed"] boolValue]) [installed addObject:g];
         [self add:airdeck_steam_grid(installed, self.searchText) space:12];
         [self add:card(@[row(symbol(@"gamecontroller", 20, BLUE), @"Open Steam", @"Your Steam experience remains powered by Valve's client.", nil)]) space:12];
         return;
@@ -939,7 +939,7 @@ static UIView *airdeck_steam_grid(NSArray<NSDictionary *> *games, NSString *sear
         NSMutableArray<UIView *> *rows = [NSMutableArray new];
         if ([tab isEqualToString:@"downloads"]) {  // appmanifest BytesDownloaded / BytesToDownload
             for (NSDictionary *g in airdeck_steam_games()) {
-                if (g[@"installed"].boolValue) continue;
+                if ([(NSNumber *)g[@"installed"] boolValue]) continue;
                 long long done = [g[@"downloaded"] longLongValue], todo = [g[@"toDownload"] longLongValue];
                 NSString *detail = todo > 0 ? [NSString stringWithFormat:@"%@ of %@ (%.0f%%)", airdeck_bytes(done), airdeck_bytes(done + todo), 100.0 * done / MAX(done + todo, 1)] : @"Waiting to download";
                 [rows addObject:row(symbol(@"arrow.down.circle.fill", 20, BLUE), g[@"name"], detail, nil)];
