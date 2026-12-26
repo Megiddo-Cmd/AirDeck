@@ -1,5 +1,7 @@
 # AirDeck for iOS
 
+> Product site: [한국어](https://airdeck-megiddo-cmd.vercel.app/) · [English](https://airdeck-megiddo-cmd.vercel.app/en/)
+
 [![Opening the app, playing Thumper from Steam and quitting it from Steam's menu](docs/demo.webp)](docs/demo.mp4)
 
 <sub>Recorded on an iPhone 15 Plus, with waits cut short. A PC unlocked the app here in place of StikDebug. [Sharper video](docs/demo.mp4)</sub>
